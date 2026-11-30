@@ -52,5 +52,34 @@ fun main() {
     for (handle in 0..8) repeat(300) {
         valid(crop.dragged(handle, random.nextFloat() * 4 - 2, random.nextFloat() * 4 - 2, 0f))
     }
-    println("PASS: quarter turns, crop roundtrip, invalid saved data, all 1,456 rotation frames without empty corners, preset ratios, 14,850 constrained/free drag cases")
+    val zoomed = CropRect().zoomed(2f, .25f, .75f, 0f, 0f)
+    close(zoomed.width, .5f); close(zoomed.height, .5f)
+    close(zoomed.centerX, .375f); close(zoomed.centerY, .625f)
+    val panned = zoomed.zoomed(1f, .5f, .5f, .15f, -.1f)
+    close(panned.centerX, .25f); close(panned.centerY, .725f)
+    // Sliding the photo right selects source pixels to the left, stopping at the image edge.
+    val slid = zoomed.moved(-.9f, .1f)
+    close(slid.left, 0f); close(slid.centerY, .725f)
+    close(slid.width, zoomed.width); close(slid.height, zoomed.height)
+    // A zoomed preview can expose only a portion of the source for resizing.
+    val visible = CropRect(.15f, .2f, .85f, .75f)
+    val selection = CropRect(.35f, .35f, .65f, .65f)
+    for (ratio in listOf(0f, 1f)) for (handle in 0..7) repeat(100) {
+        val result = selection.dragged(handle, random.nextFloat() * 4 - 2,
+            random.nextFloat() * 4 - 2, ratio, visible)
+        check(result.left >= visible.left - .0001f && result.right <= visible.right + .0001f &&
+            result.top >= visible.top - .0001f && result.bottom <= visible.bottom + .0001f) { result }
+        check(result.width >= CropRect.MIN_SIZE - .0001f && result.height >= CropRect.MIN_SIZE - .0001f)
+        if (ratio > 0f) close(result.width / result.height, ratio)
+    }
+    for (ratio in ratios) {
+        val initial = CropRect().withAspect(ratio / 1.5f)
+        for (zoom in listOf(.0001f, .75f, 1f, 2f, 1000f)) {
+            val result = initial.zoomed(zoom, 0f, 1f, -.7f, .8f)
+            valid(result)
+            close(result.width / result.height, initial.width / initial.height)
+            check(result.width >= CropRect.MIN_SIZE - .0001f && result.height >= CropRect.MIN_SIZE - .0001f)
+        }
+    }
+    println("PASS: rotation and crop geometry, 14,850 constrained/free drag cases, bounded pinch zoom and pan")
 }

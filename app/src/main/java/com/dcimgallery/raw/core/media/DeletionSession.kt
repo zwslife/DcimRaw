@@ -8,6 +8,17 @@ data class DeleteBatch(val uris: List<String>, val systemManaged: Boolean)
 data class DeleteAttempt(val deleted: Set<String>, val cancelled: Boolean = false)
 data class DeleteReport(val deleted: Set<String>, val failed: Set<String>, val cancelled: Boolean)
 
+internal fun nextPreviewAfterDeletion(
+    order: List<String>, viewed: String, deleted: Set<String>, forward: Boolean,
+): String? {
+    val index = order.indexOf(viewed)
+    if (index < 0) return null
+    val after = (index + 1 until order.size).asSequence()
+    val before = (index - 1 downTo 0).asSequence()
+    val candidates = if (forward) after + before else before + after
+    return candidates.map(order::get).firstOrNull { it !in deleted }
+}
+
 /** Bound platform requests; direct SAF/legacy operations stay independent for partial failures. */
 fun deletionPlan(targets: List<DeleteTarget>): List<DeleteBatch> {
     val unique = targets.distinctBy { it.uri }

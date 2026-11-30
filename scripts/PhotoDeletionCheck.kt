@@ -36,5 +36,12 @@ fun main() = runBlocking {
         executeDeletion(direct, { throw CancellationException("job cancelled") }) { cancelledCleanup = true }
     }.isFailure && !cancelledCleanup)
     check(executeDeletion(emptyList(), { error("No request should be made") }, {}).deleted.isEmpty())
+    val order = listOf("a", "b", "c", "d")
+    check(nextPreviewAfterDeletion(order, "b", setOf("b"), forward = true) == "c")
+    check(nextPreviewAfterDeletion(order, "b", setOf("b"), forward = false) == "a")
+    check(nextPreviewAfterDeletion(order, "d", setOf("d"), forward = true) == "c")
+    check(nextPreviewAfterDeletion(order, "a", setOf("a"), forward = false) == "b")
+    check(nextPreviewAfterDeletion(order, "b", setOf("b", "c"), forward = true) == "d")
+    check(nextPreviewAfterDeletion(listOf("a"), "a", setOf("a"), forward = true) == null)
     println("PASS: bounded mixed-source batches; duplicate targets; single/direct removal; partial failures; denied/cancelled authorization never removes unconfirmed rows; coroutine cancellation; empty selection")
 }

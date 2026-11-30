@@ -28,6 +28,19 @@ data class CropRect(val left: Float = 0f, val top: Float = 0f,
         return CropRect(left + x, top + y, right + x, bottom + y)
     }
 
+    /** Map a pinch and pan of the photo back into the normalized output crop. */
+    fun zoomed(zoom: Float, focusX: Float, focusY: Float, panX: Float, panY: Float): CropRect {
+        if (!zoom.isFinite() || zoom <= 0f || width <= 0f || height <= 0f) return this
+        val maximum = min(1f / width, 1f / height)
+        val minimum = min(maximum, max(MIN_SIZE / width, MIN_SIZE / height))
+        val factor = (1f / zoom).coerceIn(minimum, maximum)
+        val w = (width * factor).coerceAtMost(1f)
+        val h = (height * factor).coerceAtMost(1f)
+        val left = (focusX + (centerX - focusX - panX) * factor - w / 2f).coerceIn(0f, 1f - w)
+        val top = (focusY + (centerY - focusY - panY) * factor - h / 2f).coerceIn(0f, 1f - h)
+        return CropRect(left, top, left + w, top + h)
+    }
+
     /** ratio is width / height in normalized frame coordinates; zero means freeform. */
     fun withAspect(ratio: Float): CropRect {
         if (!ratio.isFinite() || ratio <= 0f) return this
@@ -37,14 +50,14 @@ data class CropRect(val left: Float = 0f, val top: Float = 0f,
     }
 
     /** Handles: TL, TR, BR, BL, left, top, right, bottom, move. */
-    fun dragged(handle: Int, dx: Float, dy: Float, ratio: Float): CropRect {
+    fun dragged(handle: Int, dx: Float, dy: Float, ratio: Float, bounds: CropRect = CropRect()): CropRect {
         if (handle == 8) return moved(dx, dy)
         if (handle !in 0..7) return this
         if (!ratio.isFinite() || ratio <= 0f) {
-            val l = if (handle in listOf(0, 3, 4)) (left + dx).coerceIn(0f, right - MIN_SIZE) else left
-            val r = if (handle in listOf(1, 2, 6)) (right + dx).coerceIn(left + MIN_SIZE, 1f) else right
-            val t = if (handle in listOf(0, 1, 5)) (top + dy).coerceIn(0f, bottom - MIN_SIZE) else top
-            val b = if (handle in listOf(2, 3, 7)) (bottom + dy).coerceIn(top + MIN_SIZE, 1f) else bottom
+            val l = if (handle in listOf(0, 3, 4)) (left + dx).coerceIn(bounds.left, max(left, right - MIN_SIZE)) else left
+            val r = if (handle in listOf(1, 2, 6)) (right + dx).coerceIn(min(right, left + MIN_SIZE), bounds.right) else right
+            val t = if (handle in listOf(0, 1, 5)) (top + dy).coerceIn(bounds.top, max(top, bottom - MIN_SIZE)) else top
+            val b = if (handle in listOf(2, 3, 7)) (bottom + dy).coerceIn(min(bottom, top + MIN_SIZE), bounds.bottom) else bottom
             return CropRect(l, t, r, b)
         }
         val minW = max(MIN_SIZE, MIN_SIZE * ratio)
@@ -54,7 +67,8 @@ data class CropRect(val left: Float = 0f, val top: Float = 0f,
             val ax = if (sx > 0) left else right
             val ay = if (sy > 0) top else bottom
             val desired = if (abs(dx) >= abs(dy * ratio)) width + dx * sx else (height + dy * sy) * ratio
-            val limit = min(if (sx > 0) 1f - ax else ax, (if (sy > 0) 1f - ay else ay) * ratio)
+            val limit = min(if (sx > 0) bounds.right - ax else ax - bounds.left,
+                (if (sy > 0) bounds.bottom - ay else ay - bounds.top) * ratio)
             val w = desired.coerceIn(min(minW, limit), limit)
             val x = ax + sx * w
             val y = ay + sy * w / ratio
@@ -63,14 +77,16 @@ data class CropRect(val left: Float = 0f, val top: Float = 0f,
         if (handle == 4 || handle == 6) {
             val sx = if (handle == 6) 1 else -1
             val ax = if (sx > 0) left else right
-            val limit = min(if (sx > 0) 1f - ax else ax, 2f * min(centerY, 1f - centerY) * ratio)
+            val limit = min(if (sx > 0) bounds.right - ax else ax - bounds.left,
+                2f * min(centerY - bounds.top, bounds.bottom - centerY) * ratio)
             val w = (width + dx * sx).coerceIn(min(minW, limit), limit)
             val x = ax + sx * w
             return CropRect(min(ax, x), centerY - w / ratio / 2f, max(ax, x), centerY + w / ratio / 2f)
         }
         val sy = if (handle == 7) 1 else -1
         val ay = if (sy > 0) top else bottom
-        val limit = min(if (sy > 0) 1f - ay else ay, 2f * min(centerX, 1f - centerX) / ratio)
+        val limit = min(if (sy > 0) bounds.bottom - ay else ay - bounds.top,
+            2f * min(centerX - bounds.left, bounds.right - centerX) / ratio)
         val h = (height + dy * sy).coerceIn(min(max(MIN_SIZE, MIN_SIZE / ratio), limit), limit)
         val y = ay + sy * h
         return CropRect(centerX - h * ratio / 2f, min(ay, y), centerX + h * ratio / 2f, max(ay, y))

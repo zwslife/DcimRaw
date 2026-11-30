@@ -10,6 +10,7 @@ import com.dcimgallery.raw.core.coil.Cr3ImageKeyer
 import com.dcimgallery.raw.core.coil.GalleryThumbnailFetcher
 import com.dcimgallery.raw.core.coil.PreviewCache
 import com.dcimgallery.raw.core.raw.DecodedCache
+import com.dcimgallery.raw.core.tone.PhotoEditStore
 import com.dcimgallery.raw.data.db.AppDatabase
 
 class GalleryApp : Application(), ImageLoaderFactory {
@@ -19,6 +20,8 @@ class GalleryApp : Application(), ImageLoaderFactory {
 
     lateinit var imageLoader: ImageLoader
         private set
+
+    internal val photoEdits by lazy { PhotoEditStore(this) }
 
     internal val galleryThumbnails by lazy {
         DiskCache.Builder()

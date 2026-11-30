@@ -32,8 +32,8 @@ fun PermissionScreen(
         Text("照片图库", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(20.dp))
         Text(
-            "默认读取本机相册目录（DCIM / Pictures）。\n\n" +
-                "若要浏览外接硬盘中的佳能 CR3 原片，可再授权硬盘目录。" +
+            "授权后可浏览本机照片和视频。\n\n" +
+                "若要浏览外接硬盘中的照片和视频，可再授权硬盘目录。" +
                 "提示：vivo 需先在 设置 → 其他网络与连接 开启 OTG；" +
                 "硬盘需为 exFAT 或 FAT32 格式（NTFS 无法识别）。",
             style = MaterialTheme.typography.bodyMedium,
@@ -42,13 +42,13 @@ fun PermissionScreen(
         )
         Spacer(Modifier.height(28.dp))
         Button(onClick = onGrantLocal) {
-            StudioIcon(StudioSymbol.Images, tint = androidx.compose.ui.graphics.Color.White)
-            Text("读取本机照片", Modifier.padding(start = 10.dp))
+            StudioIcon(StudioSymbol.Images, tint = StudioColors.OnAccent)
+            Text("读取本机照片和视频", Modifier.padding(start = 10.dp))
         }
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = onPickDirectory) {
             StudioIcon(StudioSymbol.FolderOpen)
-            Text("选择照片目录", Modifier.padding(start = 10.dp))
+            Text("选择媒体目录", Modifier.padding(start = 10.dp))
         }
         Spacer(Modifier.height(12.dp))
         androidx.compose.material3.TextButton(onClick = openPrivacy) { Text("隐私政策") }

@@ -1,6 +1,8 @@
 package com.dcimgallery.raw.data.repo
 
 import com.dcimgallery.raw.data.scan.ScanBatcher
+import com.dcimgallery.raw.data.scan.directoryAlbumTitle
+import com.dcimgallery.raw.data.scan.includeAutomaticMedia
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlin.system.measureTimeMillis
@@ -8,6 +10,27 @@ import kotlin.system.measureTimeMillis
 private data class Row(val uri: String, val revision: Int = 0)
 
 fun main() = runBlocking {
+    check(directoryAlbumTitle("WeixinWork") == "企业微信")
+    check(directoryAlbumTitle("synology photos") == "群晖相册")
+    check(directoryAlbumTitle("Synology_Photos") == "群晖相册")
+    check(directoryAlbumTitle("Screenshots") == "截图")
+    check(directoryAlbumTitle("我的备份 2026") == "我的备份 2026")
+    check(directoryAlbumTitle("Weekend") == "Weekend")
+    check(directoryAlbumTitle("") == "存储根目录")
+    for (path in listOf("DCIM/Camera", "Pictures/Screenshots", "Download", "My Photos/2026",
+        "Android/media/com.tencent.mm/WeChat", "/storage/9ABC-0123/Archive", "Pictures/Cache Photos", "")) {
+        check(includeAutomaticMedia("photo.jpg", path, 16)) { "Excluded a user media folder: $path" }
+    }
+    for (path in listOf("Pictures/.thumbnails", "Download/TMP/subfolder", "Android/media/app/Cache",
+        "/storage/emulated/0/Android/data/app/files", "Android/obb/app")) {
+        check(!includeAutomaticMedia("photo.jpg", path, 1024)) { "Included an internal folder: $path" }
+    }
+    check(!includeAutomaticMedia(".hidden.jpg", "DCIM", 1024))
+    check(!includeAutomaticMedia(" ", "DCIM", 1024))
+    check(!includeAutomaticMedia("empty.jpg", "DCIM", 0))
+    check(includeAutomaticMedia("image.jpg", "Download", null))
+    println("PASS: automatic media includes all shared folders except hidden, cache, thumbnail and temporary data")
+
     val old = (0 until 50_000).map { Row("photo-$it") }
     val expected = old.drop(100).mapIndexed { i, row -> if (i < 50) row.copy(revision = 1) else row } +
         (50_000 until 50_500).map { Row("photo-$it") }

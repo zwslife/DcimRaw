@@ -6,10 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.draw.rotate
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,13 +24,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dcimgallery.raw.core.tone.ToneParams
+import com.dcimgallery.raw.ui.theme.LocalDarkAppearance
 import kotlin.math.abs
 import kotlin.math.floor
 
-internal val EditorAccent = StudioColors.Accent
-private val EditorMuted = StudioColors.Muted
 
 internal data class EditTool(val label: String, val symbol: StudioSymbol)
+internal typealias EditorMenuActions = @Composable (dismiss: () -> Unit) -> Unit
 
 internal val ToneTools = listOf(
     EditTool("光线", StudioSymbol.Sun), EditTool("色彩", StudioSymbol.Palette),
@@ -40,32 +40,33 @@ internal val ToneTools = listOf(
 )
 internal val MaskToolEntry = EditTool("蒙版", StudioSymbol.Scan)
 internal val CropToolEntry = EditTool("旋转裁切", StudioSymbol.Frame)
-internal val AdaptiveLookToolEntry = EditTool("预设", StudioSymbol.Layers2)
 internal val PortraitToolEntry = EditTool("人像", StudioSymbol.Focus)
 private val ToolMenuOrder = listOf(0, 6, 1, 2, 3, 4, 5)
 
 @Composable
 internal fun PorcelainPanel(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-        .background(Color.White).padding(top = 8.dp), content = content)
+        .background(StudioColors.Surface)
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+        .padding(top = 8.dp), content = content)
 }
 
 @Composable
 internal fun EditorToolPicker(tool: EditTool, onPick: (EditTool) -> Unit, maskOnly: Boolean = false,
-    modifier: Modifier = Modifier) {
+    modifier: Modifier = Modifier, menuActions: EditorMenuActions? = null) {
     var expanded by remember { mutableStateOf(false) }
     val choices = ToolMenuOrder.filter { !maskOnly || it != 6 }.map(ToneTools::get) +
-        if (maskOnly) emptyList() else listOf(AdaptiveLookToolEntry, PortraitToolEntry, MaskToolEntry, CropToolEntry)
+        if (maskOnly) emptyList() else listOf(PortraitToolEntry, MaskToolEntry, CropToolEntry)
     Box(modifier) {
         Row(Modifier.height(44.dp).studioPressable { expanded = true }, verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.height(32.dp).background(StudioColors.Tint, CircleShape).padding(horizontal = 8.dp),
+            Row(Modifier.height(32.dp).galleryGlass(galleryControlFill(LocalDarkAppearance.current)).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                StudioIcon(tool.symbol, Modifier.size(14.dp), tint = EditorAccent)
+                StudioIcon(tool.symbol, Modifier.size(14.dp), tint = StudioColors.Accent)
                 Text(tool.label, fontSize = 13.sp, maxLines = 1)
-                StudioIcon(StudioSymbol.ChevronRight, Modifier.size(12.dp).rotate(90f), tint = EditorMuted)
+                StudioIcon(StudioSymbol.ChevronRight, Modifier.size(12.dp).rotate(90f), tint = StudioColors.Muted)
             }
         }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }, containerColor = Color.White,
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }, containerColor = StudioColors.Surface,
             shape = RoundedCornerShape(18.dp), modifier = Modifier.width(248.dp)) {
             choices.chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
@@ -78,13 +79,17 @@ internal fun EditorToolPicker(tool: EditTool, onPick: (EditTool) -> Unit, maskOn
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
+            if (menuActions != null) {
+                HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                menuActions { expanded = false }
+            }
         }
     }
 }
 
 @Composable
 internal fun EditorAction(symbol: StudioSymbol, label: String, onClick: () -> Unit,
-    enabled: Boolean = true, tint: Color = EditorMuted) {
+    enabled: Boolean = true, tint: Color = StudioColors.Muted) {
     Box(Modifier.size(44.dp).studioPressable(enabled, onClick = onClick), contentAlignment = Alignment.Center) {
         StudioIcon(symbol, Modifier.size(18.dp), label, tint)
     }
@@ -105,7 +110,7 @@ internal fun GradeTabs(grade: Int, onSelect: (Int) -> Unit, modifier: Modifier =
             Box(Modifier.weight(1f).height(44.dp).studioPressable(selected = selected) { onSelect(index) },
                 contentAlignment = Alignment.Center) {
                 StudioIcon(if (selected) active else regular, Modifier.size(19.dp), name,
-                    if (selected) EditorAccent else EditorMuted)
+                    if (selected) StudioColors.Accent else StudioColors.Muted)
             }
         }
     }
@@ -155,9 +160,14 @@ internal fun ParameterSlider(label: String, display: String, value: Float, range
         Row(Modifier.fillMaxWidth().height(24.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (ruler) Arrangement.Center else Arrangement.SpaceBetween) {
             if (!ruler) Text(label, color = StudioColors.Ink, fontSize = 13.sp, maxLines = 1)
-            Text(display, color = if (abs(value - default) > .0001f) EditorAccent else EditorMuted,
+            Text(display, color = if (abs(value - default) > .0001f) StudioColors.Accent else StudioColors.Muted,
                 fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
         }
+        val trackColor = StudioColors.Track
+        val accentColor = StudioColors.Accent
+        val tickColor = StudioColors.Muted.copy(alpha = .6f)
+        val borderColor = StudioColors.Line
+        val thumbColor = if (LocalDarkAppearance.current) StudioColors.Ink else Color.White
         Canvas(Modifier.fillMaxWidth().weight(1f)
             .semantics {
                 contentDescription = label
@@ -191,17 +201,17 @@ internal fun ParameterSlider(label: String, display: String, value: Float, range
                 val shift = (current / 2f) * spacing
                 for (index in -ticks..ticks) {
                     val x = center + index * spacing - shift % spacing
-                    drawLine(StudioColors.Track, Offset(x, y - 5.dp.toPx()), Offset(x, y + 5.dp.toPx()), 1.dp.toPx())
+                    drawLine(trackColor, Offset(x, y - 5.dp.toPx()), Offset(x, y + 5.dp.toPx()), 1.dp.toPx())
                 }
-                drawLine(StudioColors.Accent, Offset(center, y - 10.dp.toPx()), Offset(center, y + 10.dp.toPx()), 1.5.dp.toPx())
+                drawLine(accentColor, Offset(center, y - 10.dp.toPx()), Offset(center, y + 10.dp.toPx()), 1.5.dp.toPx())
                 return@Canvas
             }
-            drawLine(StudioColors.Track, Offset(inset, y), Offset(size.width - inset, y), 4.dp.toPx(), StrokeCap.Round)
-            drawLine(StudioColors.Accent, Offset(origin, y), Offset(thumb, y), 4.dp.toPx(), StrokeCap.Round)
-            drawLine(StudioColors.Muted.copy(alpha = .6f), Offset(origin, y - 4.dp.toPx()), Offset(origin, y + 4.dp.toPx()), 1.dp.toPx())
+            drawLine(trackColor, Offset(inset, y), Offset(size.width - inset, y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(accentColor, Offset(origin, y), Offset(thumb, y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(tickColor, Offset(origin, y - 4.dp.toPx()), Offset(origin, y + 4.dp.toPx()), 1.dp.toPx())
             for (i in 4 downTo 1) drawCircle(Color.Black.copy(alpha = .022f), (10 + i).dp.toPx(), Offset(thumb, y + 2.dp.toPx()))
-            drawCircle(StudioColors.Line, 10.5.dp.toPx(), Offset(thumb, y))
-            drawCircle(Color.White, 10.dp.toPx(), Offset(thumb, y))
+            drawCircle(borderColor, 10.5.dp.toPx(), Offset(thumb, y))
+            drawCircle(thumbColor, 10.dp.toPx(), Offset(thumb, y))
         }
     }
 }

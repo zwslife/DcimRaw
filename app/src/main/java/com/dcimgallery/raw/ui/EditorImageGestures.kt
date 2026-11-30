@@ -9,29 +9,31 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 
-internal fun Modifier.editorImageGestures(gestureState: PagerGestureState, maskMode: Boolean): Modifier =
-    pointerInput(maskMode, gestureState.viewSize) {
+internal fun Modifier.editorImageGestures(
+    gestureState: PagerGestureState,
+    maskMode: Boolean,
+    transformEnabled: () -> Boolean = { true },
+    onPinch: (scale: Float, startedZoomed: Boolean) -> Boolean = { _, _ -> false },
+): Modifier =
+    pointerInput(gestureState, maskMode) {
         awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val startedZoomed = gestureState.isZoomed
             gestureState.onTouchStart()
             try {
-                val first = awaitPointerEvent(PointerEventPass.Initial)
-                if (first.changes.none { it.pressed }) return@awaitEachGesture
-                if (!maskMode && first.changes.count { it.pressed } < 2 && !gestureState.isZoomed) {
-                    return@awaitEachGesture
-                }
-                val prevPositions = HashMap<PointerId, Offset>()
-                first.changes.forEach { prevPositions[it.id] = it.position }
-                var trackedCount = first.changes.count { it.pressed }
-                var velocityTracker = VelocityTracker()
+                val prevPositions = hashMapOf<PointerId, Offset>(down.id to down.position)
+                var trackedCount = 1
+                var velocityTracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
                 var movedWhileZoomed = false
-                velocityTracker.addPosition(first.changes.first().uptimeMillis,
-                    first.changes.filter { it.pressed }.map { it.position }.centroid())
+                var pinching = false
+                var pinchHandled = false
+                var pinchScale = 1f
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val pressed = event.changes.filter { it.pressed }
                     if (pressed.isEmpty()) {
-                        if (movedWhileZoomed) {
+                        if (pinching) event.changes.forEach { it.consume() }
+                        if (movedWhileZoomed && !pinchHandled) {
                             val released = event.changes.filter { it.previousPressed }
                             if (trackedCount == 1 && released.size == 1) {
                                 velocityTracker.addPosition(released[0].uptimeMillis, released[0].position)
@@ -41,16 +43,26 @@ internal fun Modifier.editorImageGestures(gestureState: PagerGestureState, maskM
                         }
                         break
                     }
+                    if (!pinching && pressed.size == 1 && !maskMode && !gestureState.isZoomed &&
+                        (pressed[0].position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                        return@awaitEachGesture
+                    }
+                    if (pinchHandled) {
+                        event.changes.forEach { it.consume() }
+                        continue
+                    }
                     val positions = pressed.map { it.position }
                     val centroid = positions.centroid()
                     if (pressed.size != trackedCount) {
                         trackedCount = pressed.size
+                        pinchScale = 1f
                         velocityTracker = VelocityTracker()
                         movedWhileZoomed = false
                         velocityTracker.addPosition(pressed[0].uptimeMillis, centroid)
                     }
                     var zoom = 1f
                     if (pressed.size >= 2) {
+                        pinching = true
                         val prevD0 = prevPositions[pressed[0].id]
                         val prevD1 = prevPositions[pressed[1].id]
                         if (prevD0 != null && prevD1 != null) {
@@ -59,6 +71,7 @@ internal fun Modifier.editorImageGestures(gestureState: PagerGestureState, maskM
                                 (pressed[0].position - pressed[1].position).getDistance()
                             if (prevDist > 0f && curDist > 0f) {
                                 zoom = curDist / prevDist
+                                pinchScale *= zoom
                             }
                         }
                     }
@@ -68,15 +81,18 @@ internal fun Modifier.editorImageGestures(gestureState: PagerGestureState, maskM
                     } else {
                         Offset.Zero
                     }
-                    if ((pressed.size >= 2 || !maskMode && gestureState.isZoomed) &&
+                    if (pressed.size >= 2 && onPinch(pinchScale, startedZoomed)) pinchHandled = true
+                    if (!pinchHandled && transformEnabled() &&
+                        (pressed.size >= 2 || !maskMode && gestureState.isZoomed) &&
                         (zoom != 1f || pan != Offset.Zero)) {
                         gestureState.onTransform(centroid, pan, zoom)
                         if (gestureState.isZoomed && pan != Offset.Zero) {
                             velocityTracker.addPosition(pressed[0].uptimeMillis, centroid)
                             movedWhileZoomed = true
                         }
-                        pressed.forEach { it.consume() }
+                        event.changes.forEach { it.consume() }
                     }
+                    if (pinching) event.changes.forEach { it.consume() }
                     prevPositions.clear()
                     pressed.forEach { prevPositions[it.id] = it.position }
                 }

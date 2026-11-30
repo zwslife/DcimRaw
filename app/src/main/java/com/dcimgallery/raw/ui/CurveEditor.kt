@@ -1,17 +1,14 @@
 package com.dcimgallery.raw.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -25,9 +22,12 @@ import androidx.compose.ui.unit.sp
 import com.dcimgallery.raw.core.tone.CurvePoint
 import com.dcimgallery.raw.core.tone.ToneCurve
 import com.dcimgallery.raw.core.tone.ToneParams
+import com.dcimgallery.raw.ui.theme.LocalDarkAppearance
 import kotlin.math.roundToInt
 
-private val CurveAccent = StudioColors.Accent
+
+internal val CurvePlotFooterHeight = 28.dp
+private val CurvePointInset = 6.dp
 
 @Composable
 internal fun CurveEditor(params: ToneParams, onChange: (ToneParams) -> Unit,
@@ -38,8 +38,17 @@ internal fun CurveEditor(params: ToneParams, onChange: (ToneParams) -> Unit,
     val gesture by rememberUpdatedState(onGesture)
     val curve = params.curves.getOrElse(channel) { ToneCurve() }
     val names = listOf("RGB", "红", "绿", "蓝")
-    val colors = listOf(StudioColors.Ink, Color(0xFFB73834), Color(0xFF21784A), Color(0xFF275EBA))
-    val tint = colors[channel]
+    val dark = LocalDarkAppearance.current
+    val ink = StudioColors.Ink
+    val tint = when (channel) {
+        1 -> if (dark) Color(0xFFF18A86) else Color(0xFFB73834)
+        2 -> if (dark) Color(0xFF84C49A) else Color(0xFF21784A)
+        3 -> if (dark) Color(0xFF82AEE7) else Color(0xFF275EBA)
+        else -> ink
+    }
+    val grid = StudioColors.Track
+    val diagonal = StudioColors.Muted.copy(alpha = .35f)
+    val pointFill = StudioColors.Surface
     val samples = remember(curve) { curve.lut() }
     fun points() = current.curves.getOrElse(channel) { ToneCurve() }.points
     fun update(next: List<CurvePoint>) {
@@ -69,13 +78,12 @@ internal fun CurveEditor(params: ToneParams, onChange: (ToneParams) -> Unit,
     }
     DisposableEffect(scopeKey, channel) { onDispose { gesture(false) } }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val plotSize = minOf(maxWidth, (maxHeight - 32.dp).coerceAtLeast(0.dp))
+        val plotSize = minOf(maxWidth, (maxHeight - CurvePlotFooterHeight).coerceAtLeast(0.dp))
         Column(Modifier.width(plotSize)) {
-            if (plotSize > 28.dp) Canvas(Modifier.size(plotSize).clip(RoundedCornerShape(12.dp))
-                .background(StudioColors.Canvas)
+            if (plotSize > 28.dp) Canvas(Modifier.size(plotSize)
                 .semantics { contentDescription = "${names[channel]}曲线，点按添加控制点，拖动调整，双击删除中间点" }
                 .pointerInput(scopeKey, channel) {
-                    val inset = 14.dp.toPx()
+                    val inset = CurvePointInset.toPx()
                     detectDragGestures(onDragStart = { at ->
                         gesture(true)
                         selectOrAdd(at, size.width - inset*2, size.height - inset*2, inset, 24.dp.toPx())
@@ -91,7 +99,7 @@ internal fun CurveEditor(params: ToneParams, onChange: (ToneParams) -> Unit,
                         }
                     }
                 }.pointerInput(scopeKey, channel) {
-                    val inset = 14.dp.toPx()
+                    val inset = CurvePointInset.toPx()
                     detectTapGestures(onTap = { at ->
                         gesture(true)
                         selectOrAdd(at, size.width - inset*2, size.height - inset*2, inset, 24.dp.toPx())
@@ -104,25 +112,24 @@ internal fun CurveEditor(params: ToneParams, onChange: (ToneParams) -> Unit,
                         }
                     })
                 }) {
-                val inset = 14.dp.toPx(); val w = size.width - inset*2; val h = size.height - inset*2
+                val inset = CurvePointInset.toPx(); val w = size.width - inset*2; val h = size.height - inset*2
                 fun position(x: Float, y: Float) = Offset(inset + x*w, inset + (1f - y)*h)
                 // Signed distance from the identity diagonal: transparent at neutral,
                 // increasingly colored toward the upper-left/lower-right corners.
                 val upper = listOf(Color.White, Color(0xFFE54B47), Color(0xFF36A45B), Color(0xFF457BE8))[channel]
-                val lower = listOf(StudioColors.Ink, Color(0xFF10BFC7), Color(0xFFD34DB8), Color(0xFFE6C52E))[channel]
+                val lower = listOf(if (dark) Color.Black else ink, Color(0xFF10BFC7), Color(0xFFD34DB8), Color(0xFFE6C52E))[channel]
                 val center = Offset(inset + w / 2f, inset + h / 2f)
                 val normal = Offset(h, w) * (w * h / (w * w + h * h))
                 drawRect(Brush.linearGradient(
                     0f to upper.copy(alpha = .48f), .5f to upper.copy(alpha = 0f),
                     1f to lower.copy(alpha = .48f),
-                    start = center - normal, end = center + normal),
-                    topLeft = Offset(inset, inset), size = androidx.compose.ui.geometry.Size(w, h))
+                    start = center - normal, end = center + normal))
                 repeat(5) { i ->
-                    val f = i/4f; val grid = StudioColors.Track
+                    val f = i/4f
                     drawLine(grid, position(f, 0f), position(f, 1f), 1.dp.toPx())
                     drawLine(grid, position(0f, f), position(1f, f), 1.dp.toPx())
                 }
-                drawLine(StudioColors.Muted.copy(alpha = .35f), position(0f, 0f), position(1f, 1f), 1.dp.toPx())
+                drawLine(diagonal, position(0f, 0f), position(1f, 1f), 1.dp.toPx())
                 val path = Path()
                 samples.forEachIndexed { i, y ->
                     val p = position(i/255f, y/255f)
@@ -132,24 +139,26 @@ internal fun CurveEditor(params: ToneParams, onChange: (ToneParams) -> Unit,
                 curve.points.forEachIndexed { i, p ->
                     val center = position(p.x, p.y)
                     if (i == selectedPoint) drawCircle(tint.copy(alpha = .14f), 11.dp.toPx(), center)
-                    drawCircle(Color.White, 5.dp.toPx(), center)
+                    drawCircle(pointFill, 5.dp.toPx(), center)
                     drawCircle(tint, 5.dp.toPx(), center, style = Stroke(1.5.dp.toPx()))
                 }
             }
             val point = curve.points.getOrNull(selectedPoint)
-            Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                val hints = listOf("", "↑ 红  ↓ 青", "↑ 绿  ↓ 品红", "↑ 蓝  ↓ 黄")
-                Text(if (point != null) "输入 ${(point.x*255).roundToInt()} · 输出 ${(point.y*255).roundToInt()}" else hints[channel],
-                    fontSize = 10.sp, color = StudioColors.Muted)
+            Row(Modifier.fillMaxWidth().height(CurvePlotFooterHeight), verticalAlignment = Alignment.CenterVertically) {
+                if (point != null) {
+                    Text("输入 ${(point.x * 255).roundToInt()} · 输出 ${(point.y * 255).roundToInt()}",
+                        fontSize = 10.sp, color = StudioColors.Muted)
+                }
                 Spacer(Modifier.weight(1f))
                 if (selectedPoint > 0 && selectedPoint < curve.points.lastIndex) {
-                    Text("删除点", color = CurveAccent, fontSize = 11.sp, modifier = Modifier.clickable {
+                    Text("删除点", color = StudioColors.Accent, fontSize = 11.sp, modifier = Modifier.clickable {
                         gesture(true); update(points().filterIndexed { i, _ -> i != selectedPoint })
                         selectedPoint = -1; gesture(false)
                     }.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
-                if (curve != ToneCurve()) Text("复位", color = CurveAccent, fontSize = 11.sp,
-                    modifier = Modifier.clickable {
+                val changed = curve != ToneCurve()
+                Text("复位", color = if (changed) StudioColors.Accent else StudioColors.Muted, fontSize = 11.sp,
+                    modifier = Modifier.clickable(enabled = changed) {
                         update(ToneCurve().points)
                         selectedPoint = -1
                     }.padding(horizontal = 8.dp, vertical = 4.dp))

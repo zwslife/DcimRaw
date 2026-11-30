@@ -1,33 +1,36 @@
 package com.dcimgallery.raw.ui
 
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import coil.imageLoader
-import coil.memory.MemoryCache
-import com.dcimgallery.raw.GridItem
-import com.dcimgallery.raw.core.coil.GalleryThumbnail
+import com.dcimgallery.raw.GalleryApp
+import com.dcimgallery.raw.data.db.PhotoEntity
+import com.dcimgallery.raw.core.coil.galleryThumbnail
+import com.dcimgallery.raw.core.coil.preferQuick
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 @Composable
-internal fun PrefetchGalleryThumbnails(state: LazyGridState, items: List<GridItem>, edge: Int) {
+internal fun PrefetchGalleryThumbnails(
+    items: List<PhotoEntity>, edge: Int, ahead: Int, behind: Int,
+    readWindow: () -> IntRange,
+) {
     val context = LocalContext.current
     val loader = context.imageLoader
-    LaunchedEffect(state, items, edge, loader) {
+    val revisions = (context.applicationContext as GalleryApp).photoEdits.thumbnailRevisions
+    val visibleWindow by rememberUpdatedState(readWindow)
+    LaunchedEffect(items, edge, loader, ahead, behind) {
         val jobs = mutableMapOf<Int, Job>()
         val slots = Semaphore(2)
         var previous = -1
         var forward = true
-        snapshotFlow {
-            val visible = state.layoutInfo.visibleItemsInfo
-            val first = visible.minOfOrNull { it.index } ?: return@snapshotFlow IntRange.EMPTY
-            first..visible.maxOf { it.index }
-        }.collect { visible ->
+        snapshotFlow { visibleWindow() }.collect { visible ->
             if (visible.isEmpty()) {
                 jobs.values.forEach { it.cancel() }
                 jobs.clear()
@@ -35,10 +38,9 @@ internal fun PrefetchGalleryThumbnails(state: LazyGridState, items: List<GridIte
             }
             if (visible.first != previous) forward = visible.first > previous
             previous = visible.first
-            // Skip date headers and favor five rows in the scroll direction, one on the other side.
-            val before = (visible.first - 1 downTo 0).asSequence().filter { items.getOrNull(it) is GridItem.PhotoItem }
-            val after = (visible.last + 1 until items.size).asSequence().filter { items[it] is GridItem.PhotoItem }
-            val near = if (forward) after.take(20) + before.take(4) else before.take(20) + after.take(4)
+            val before = (visible.first - 1 downTo 0).asSequence()
+            val after = (visible.last + 1 until items.size).asSequence()
+            val near = if (forward) after.take(ahead) + before.take(behind) else before.take(ahead) + after.take(behind)
             val wanted = near.toSet()
             jobs.entries.removeAll { (index, job) ->
                 val nearby = index in wanted || index in visible
@@ -47,12 +49,15 @@ internal fun PrefetchGalleryThumbnails(state: LazyGridState, items: List<GridIte
             }
             for (index in wanted) {
                 if (index in jobs) continue
-                val photo = (items[index] as GridItem.PhotoItem).photo
-                val thumbnail = GalleryThumbnail(photo, edge)
-                if (loader.memoryCache?.get(MemoryCache.Key(thumbnail.cacheKey)) != null) continue
+                val photo = items.getOrNull(index) ?: continue
+                val thumbnail = photo.galleryThumbnail(edge, revisions.value[photo.uri] ?: 0)
+                    .preferQuick(loader.memoryCache)
+                if (loader.memoryCache?.get(thumbnail.memoryKey) != null) continue
                 jobs[index] = launch {
                     slots.withPermit {
-                        loader.execute(thumbnail.request(context))
+                        if (loader.memoryCache?.get(thumbnail.memoryKey) == null) {
+                            loader.execute(thumbnail.request(context))
+                        }
                     }
                 }
             }

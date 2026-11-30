@@ -47,7 +47,7 @@ internal fun MaskPanel(
     onAdjusting: (Boolean) -> Unit,
     onToneDragging: (Boolean) -> Unit,
     onOverlay: (Boolean) -> Unit,
-    thumbnail: Bitmap? = null, onPick: (EditTool) -> Unit,
+    thumbnail: Bitmap? = null, onPick: (EditTool) -> Unit, menuActions: EditorMenuActions,
 ) {
     val selected = layers.firstOrNull { it.id == selectedId }
     val sections = remember { mutableStateMapOf<String, Int>() }
@@ -85,7 +85,7 @@ internal fun MaskPanel(
     Box(Modifier.fillMaxSize()) {
         PorcelainPanel {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                EditorToolPicker(MaskToolEntry, onPick)
+                EditorToolPicker(MaskToolEntry, onPick, menuActions = menuActions)
                 Spacer(Modifier.width(4.dp))
                 val maskScroll = rememberScrollState()
                 LaunchedEffect(layers.lastOrNull()?.id) { maskScroll.scrollTo(maskScroll.maxValue) }
@@ -134,7 +134,7 @@ internal fun MaskPanel(
         if (dialog == "actions" || dialog == "create") {
             Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .08f)).clickable { dialog = null })
             Column(Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp)).background(Color.White)
+                .clip(RoundedCornerShape(20.dp)).background(StudioColors.Surface)
                 .verticalScroll(rememberScrollState()).padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (dialog == "create") "新建蒙版" else selected?.name.orEmpty(), Modifier.weight(1f), color = StudioColors.Ink, fontSize = 14.sp)
@@ -159,7 +159,7 @@ internal fun MaskPanel(
         }
     }
     if (dialog == "rename" && selected != null) Dialog(onDismissRequest = { dialog = null }) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color.White).padding(20.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(StudioColors.Surface).padding(20.dp)) {
             Text("重命名蒙版", fontSize = 16.sp, color = StudioColors.Ink)
             Spacer(Modifier.height(16.dp))
             BasicTextField(rename, { rename = it }, singleLine = true, textStyle = TextStyle(color = StudioColors.Ink, fontSize = 16.sp),
@@ -176,7 +176,7 @@ internal fun MaskPanel(
 private fun MenuAction(label: String, icon: StudioSymbol, danger: Boolean = false, action: () -> Unit) {
     Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = action).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val tint = if (danger) Color(0xFFBA1A1A) else EditorAccent
+        val tint = if (danger) StudioColors.Danger else StudioColors.Accent
         StudioIcon(icon, Modifier.size(18.dp), tint = tint)
         Text(label, color = if (danger) tint else StudioColors.Ink, fontSize = 13.sp)
     }
@@ -201,11 +201,11 @@ private fun MaskThumbnail(layer: MaskLayer, selected: Boolean, photo: Bitmap?, o
             if (selected) Box(Modifier.align(Alignment.BottomEnd).size(12.dp)
                 .background(StudioColors.Accent, RoundedCornerShape(topStart = 4.dp)),
                 contentAlignment = Alignment.Center) {
-                StudioIcon(StudioSymbol.Check, Modifier.size(10.dp), tint = Color.White)
+                StudioIcon(StudioSymbol.Check, Modifier.size(10.dp), tint = StudioColors.OnAccent)
             }
         }
         Spacer(Modifier.height(2.dp))
-        Text(layer.name, fontSize = 11.sp, color = if (selected) EditorAccent else StudioColors.Muted,
+        Text(layer.name, fontSize = 11.sp, color = if (selected) StudioColors.Accent else StudioColors.Muted,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 3.dp))
     }
 }

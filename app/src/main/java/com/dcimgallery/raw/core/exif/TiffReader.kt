@@ -6,7 +6,7 @@ import java.nio.ByteOrder
 /**
  * 最小 TIFF/IFD 解析器，用于读取 CR3 CMT 盒（小端 TIFF）。
  * 仅覆盖需要的类型：ASCII(2)、SHORT(3)、LONG(4)、RATIONAL(5)、SRATIONAL(10)。
- * 返回值形态：String / Long / LongArray / Double（有理数已求值）。
+ * 返回值形态：String / Long / LongArray / Double / DoubleArray（有理数已求值）。
  */
 object TiffReader {
 
@@ -26,7 +26,7 @@ object TiffReader {
     }
 
     private fun readIfd(buf: ByteBuffer, data: ByteArray, offset: Int, out: MutableMap<Int, Any>) {
-        if (offset < 0 || offset + 2 > data.size) return
+        if (offset < 0 || offset > data.size - 2) return
         buf.position(offset)
         val count = buf.short.toInt() and 0xFFFF
         var p = offset + 2
@@ -37,6 +37,10 @@ object TiffReader {
             val type = buf.short.toInt() and 0xFFFF
             val cnt = buf.int
             val unit = if (type in 1 until TYPE_SIZE.size) TYPE_SIZE[type] else 1
+            if (cnt <= 0 || cnt > data.size / unit) {
+                p += 12
+                return@repeat
+            }
             val total = unit * cnt
             val valueOffset = if (total <= 4) {
                 p + 8
@@ -44,7 +48,7 @@ object TiffReader {
                 buf.position(p + 8)
                 buf.int
             }
-            if (valueOffset >= 0 && valueOffset + total <= data.size) {
+            if (valueOffset >= 0 && valueOffset <= data.size - total) {
                 decode(buf, data, type, cnt, valueOffset, total)?.let { out[tag] = it }
             }
             p += 12
@@ -75,15 +79,19 @@ object TiffReader {
 
             5, 10 -> {
                 buf.position(offset)
-                val num = if (type == 5) (buf.int.toLong() and 0xFFFFFFFFL) else buf.int.toLong()
-                val den = if (type == 5) (buf.int.toLong() and 0xFFFFFFFFL) else buf.int.toLong()
-                if (den == 0L) return null
-                num.toDouble() / den.toDouble()
+                if (cnt == 1) readRational(buf, type).takeIf(Double::isFinite)
+                else DoubleArray(cnt) { readRational(buf, type) }
             }
 
             else -> null
         }
     }.getOrNull()
+
+    private fun readRational(buf: ByteBuffer, type: Int): Double {
+        val numerator = if (type == 5) readUint(buf, 4) else buf.int.toLong()
+        val denominator = if (type == 5) readUint(buf, 4) else buf.int.toLong()
+        return numerator.toDouble() / denominator
+    }
 
     private fun readUint(buf: ByteBuffer, type: Int): Long =
         if (type == 3) (buf.short.toInt() and 0xFFFF).toLong()

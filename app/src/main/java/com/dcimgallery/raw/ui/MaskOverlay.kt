@@ -51,6 +51,7 @@ fun MaskOverlay(
 ) {
     val latestLayer by rememberUpdatedState(layer)
     val commit by rememberUpdatedState(onCommit)
+    val handleColor = StudioColors.Accent
     var draft by remember(layer?.id) { mutableStateOf<MaskComponent?>(null) }
     val overlay by produceState<Bitmap?>(null, layer?.id, layer?.components, layer?.inverted, imageWidth, imageHeight) {
         value = withContext(Dispatchers.Default) {
@@ -191,7 +192,7 @@ fun MaskOverlay(
                     val knob = edge - Offset(0f, 24.dp.toPx())
                     drawLine(Color.White, edge, knob, 2.dp.toPx())
                     drawCircle(Color.White, 10.dp.toPx(), knob)
-                    drawCircle(StudioColors.Accent, 8.dp.toPx(), knob)
+                    drawCircle(handleColor, 8.dp.toPx(), knob)
                     drawArc(Color.White, 25f, 280f, false, knob - Offset(4.dp.toPx(), 4.dp.toPx()), Size(8.dp.toPx(), 8.dp.toPx()), style = Stroke(1.5.dp.toPx()))
                 }
             }

@@ -9,20 +9,30 @@ generated = (root / 'app/build/generated/ksp/release/java/com/dcimgallery/raw/da
 sql = re.findall(r'\.execSQL\("([^"\n]+)"\)', generated)
 tables = [s for s in sql if s.startswith('CREATE TABLE') and 'room_master_table' not in s]
 indices = [s for s in sql if s.startswith('CREATE INDEX')]
-assert len(tables) == 2 and len(indices) == 1
-old_schema = next(s for s in tables if '`photos`' in s)
+assert len(tables) == 4 and len(indices) == 1
+old_schema = '''CREATE TABLE photos (
+    uri TEXT NOT NULL PRIMARY KEY,
+    displayName TEXT NOT NULL,
+    sizeBytes INTEGER NOT NULL,
+    lastModified INTEGER NOT NULL,
+    takenAt INTEGER NOT NULL,
+    folder TEXT NOT NULL,
+    source TEXT NOT NULL
+)'''
+legacy_columns = 'uri, displayName, sizeBytes, lastModified, takenAt, folder, source'
+legacy_query = f'SELECT {legacy_columns} FROM photos ORDER BY uri'
 db = sqlite3.connect(':memory:')
 db.execute(old_schema)
 rows = [(f'photo-{i}', f'IMG_{i}.CR3', 40000000, i * 1000, i * 2000, 'DCIM', 'external') for i in range(50000)]
-db.executemany('INSERT INTO photos (uri,displayName,sizeBytes,lastModified,takenAt,folder,source) VALUES (?,?,?,?,?,?,?)', rows)
-before = db.execute('SELECT * FROM photos ORDER BY uri').fetchall()
+db.executemany(f'INSERT INTO photos ({legacy_columns}) VALUES (?,?,?,?,?,?,?)', rows)
+before = db.execute(legacy_query).fetchall()
 for statement in re.findall(r'db\.execSQL\("([^"\n]+)"\)', source):
     db.execute(statement)
-assert db.execute('SELECT * FROM photos ORDER BY uri').fetchall() == before
+assert db.execute(legacy_query).fetchall() == before
 expected = sqlite3.connect(':memory:')
 for statement in tables + indices:
     expected.execute(statement)
-for name in ('photos', 'photo_formats'):
+for name in ('photos', 'photo_formats', 'favorite_photos', 'trashed_photo_ids'):
     assert db.execute(f'PRAGMA table_info({name})').fetchall() == expected.execute(f'PRAGMA table_info({name})').fetchall()
     assert db.execute(f'PRAGMA index_list({name})').fetchall() == expected.execute(f'PRAGMA index_list({name})').fetchall()
 query = 'SELECT * FROM photos ORDER BY takenAt DESC, displayName DESC, uri DESC'
@@ -34,4 +44,4 @@ cleanup = re.search(r'@Query\("(DELETE FROM photo_formats[^"\n]+)"\)', dao).grou
 db.execute(cleanup)
 assert db.execute('SELECT uri FROM photo_formats').fetchall() == [('photo-1',)]
 assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
-print('PASS: v2->v3 preserves 50,000 rows; migration matches generated Room schema; ordered query uses index; format cache orphan cleanup verified')
+print('PASS: v2->v7 preserves 50,000 rows; migration matches generated Room schema; ordered query uses index; format cache orphan cleanup verified')

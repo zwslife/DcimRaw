@@ -3,9 +3,6 @@ package com.dcimgallery.raw.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -24,33 +22,56 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dcimgallery.raw.R
+import com.dcimgallery.raw.ui.theme.LocalDarkAppearance
 
 object StudioColors {
-    val Canvas = Color(0xFFE9EAEC)
-    val Ink = Color(0xFF202124)
-    val Muted = Color(0xFF656972)
-    val Accent = Color(0xFF176753)
-    val Tint = Color(0xFFEDF0F3)
-    val Line = Color(0xFFE2E5E8)
-    val Track = Color(0xFFD8DCDF)
+    val Canvas: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.background
+    val Surface: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surface
+    val Ink: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurface
+    val Muted: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant
+    val Accent: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+    val OnAccent: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onPrimary
+    val Tint: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceVariant
+    val Line: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.outlineVariant
+    val Track: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.outline
+    val Danger: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.error
+    val DangerFill: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.errorContainer
+    val OnDanger: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onErrorContainer
+}
+
+internal fun Modifier.edgeScrim(color: Color, top: Boolean = true): Modifier = drawWithCache {
+    val stops = listOf(color.copy(alpha = .96f), color.copy(alpha = .72f), Color.Transparent)
+    val brush = Brush.verticalGradient(if (top) stops else stops.asReversed(), endY = size.height)
+    onDrawBehind { drawRect(brush) }
 }
 
 internal fun Modifier.studioPressable(enabled: Boolean = true, selected: Boolean? = null,
@@ -60,15 +81,25 @@ internal fun Modifier.studioPressable(enabled: Boolean = true, selected: Boolean
     val scale by animateFloatAsState(if (pressed && enabled) .95f else 1f, tween(120), label = "button press")
     val input = if (selected == null) Modifier.clickable(interaction, null, enabled, role = Role.Button, onClick = onClick)
     else Modifier.selectable(selected, interaction, null, enabled, role = Role.Tab, onClick = onClick)
-    graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else .42f }.then(input)
+    graphicsLayer { scaleX = scale; scaleY = scale }.then(input)
 }
 
 @Composable
 internal fun StudioPillButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    icon: StudioSymbol? = null, filled: Boolean = false, enabled: Boolean = true) {
-    val foreground = if (filled) Color.White else StudioColors.Accent
+    icon: StudioSymbol? = null, filled: Boolean = false, enabled: Boolean = true, destructive: Boolean = false) {
+    val foreground = when {
+        destructive -> StudioColors.Danger
+        filled -> StudioColors.OnAccent
+        else -> StudioColors.Accent
+    }
+    val glass = galleryControlFill(LocalDarkAppearance.current)
+    val background = when {
+        destructive -> lerp(glass, StudioColors.Danger, .12f)
+        filled -> StudioColors.Accent
+        else -> glass
+    }
     Row(modifier.heightIn(min = 44.dp).studioPressable(enabled, onClick = onClick)
-        .clip(CircleShape).background(if (filled) StudioColors.Accent else StudioColors.Tint)
+        .galleryGlass(background)
         .padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {
         if (icon != null) StudioIcon(icon, Modifier.size(17.dp), tint = foreground)
@@ -76,14 +107,19 @@ internal fun StudioPillButton(label: String, onClick: () -> Unit, modifier: Modi
     }
 }
 
-enum class StudioSymbol(val resource: Int) {
-    ArrowLeft(R.drawable.studio_arrow_left),
-    ChartNoAxesColumn(R.drawable.studio_chart_no_axes_column),
-    Info(R.drawable.studio_info),
+enum class StudioSymbol(val resource: Int, val toolbarResource: Int = resource) {
+    ArrowLeft(R.drawable.studio_arrow_left, R.drawable.studio_arrow_left_bold),
+    ChartNoAxesColumn(R.drawable.studio_chart_no_axes_column, R.drawable.studio_chart_no_axes_column_bold),
+    Info(R.drawable.studio_info, R.drawable.studio_info_bold),
+    Heart(R.drawable.studio_heart),
+    HeartFilled(R.drawable.studio_heart_filled),
+    Play(R.drawable.studio_play),
+    Pause(R.drawable.studio_pause),
     Settings(R.drawable.studio_sliders_horizontal),
-    Ellipsis(R.drawable.studio_ellipsis),
+    Ellipsis(R.drawable.studio_ellipsis, R.drawable.studio_ellipsis_bold),
+    EllipsisVertical(R.drawable.studio_ellipsis_vertical_bold),
     RefreshCw(R.drawable.studio_refresh_cw),
-    FolderOpen(R.drawable.studio_folder_open),
+    FolderOpen(R.drawable.studio_folder_open, R.drawable.studio_folder_open_bold),
     Sun(R.drawable.studio_sun),
     Palette(R.drawable.studio_palette),
     CircleDot(R.drawable.studio_circle_dot),
@@ -91,18 +127,22 @@ enum class StudioSymbol(val resource: Int) {
     Aperture(R.drawable.studio_aperture),
     Focus(R.drawable.studio_focus),
     Curve(R.drawable.studio_curve),
-    Check(R.drawable.studio_check),
+    Check(R.drawable.studio_check, R.drawable.studio_check_bold),
     RotateCcw(R.drawable.studio_rotate_ccw),
-    Undo2(R.drawable.studio_undo_2),
-    Redo2(R.drawable.studio_redo_2),
+    Undo2(R.drawable.studio_undo_2, R.drawable.studio_undo_2_bold),
+    Redo2(R.drawable.studio_redo_2, R.drawable.studio_redo_2_bold),
     Scan(R.drawable.studio_scan),
     ArrowUpFromLine(R.drawable.studio_arrow_up_from_line),
-    Trash2(R.drawable.studio_trash2),
+    Trash2(R.drawable.studio_trash2, R.drawable.studio_trash2_bold),
+    TrashBold(R.drawable.studio_trash_bold),
     Plus(R.drawable.studio_plus),
     FlipHorizontal(R.drawable.studio_flip_horizontal),
     Copy(R.drawable.studio_copy),
     Paste(R.drawable.studio_clipboard_paste),
     Pencil(R.drawable.studio_pencil),
+    SquarePencil(R.drawable.studio_square_pencil),
+    ExportTray(R.drawable.studio_export_tray),
+    Share2(R.drawable.studio_share_2_bold),
     Layers2(R.drawable.studio_layers2),
     Brush(R.drawable.studio_brush),
     RectangleHorizontal(R.drawable.studio_rectangle_horizontal),
@@ -127,12 +167,11 @@ enum class StudioSymbol(val resource: Int) {
     Grip(R.drawable.studio_grip),
     CircleOff(R.drawable.studio_circle_off),
     Scale(R.drawable.studio_scale),
-    X(R.drawable.studio_x),
+    X(R.drawable.studio_x, R.drawable.studio_x_bold),
     ChevronRight(R.drawable.studio_chevron_right),
-    SquareCheck(R.drawable.studio_square_check),
-    Images(R.drawable.studio_images),
+    SquareCheck(R.drawable.studio_square_check, R.drawable.studio_square_check_bold),
+    Images(R.drawable.studio_images, R.drawable.studio_images_bold),
     Compare(R.drawable.studio_compare),
-    Share(R.drawable.studio_share),
     Moon(R.drawable.studio_moon),
     MoonActive(R.drawable.studio_moon_active),
     ContrastActive(R.drawable.studio_contrast_active),
@@ -151,9 +190,11 @@ fun StudioIconButton(symbol: StudioSymbol, label: String, onClick: () -> Unit,
     modifier: Modifier = Modifier, selected: Boolean = false, filled: Boolean = false, enabled: Boolean = true) {
     Box(modifier.size(44.dp).studioPressable(enabled, onClick = onClick), contentAlignment = Alignment.Center) {
         if (filled || symbol in listOf(StudioSymbol.Undo2, StudioSymbol.Redo2, StudioSymbol.Ellipsis)) {
-            Box(Modifier.size(30.dp).background(if (filled) StudioColors.Accent else StudioColors.Tint, CircleShape))
+            Box(Modifier.size(30.dp).galleryGlass(
+                if (filled) StudioColors.Accent else galleryControlFill(LocalDarkAppearance.current),
+            ))
         }
-        StudioStateIcon(symbol, label, selected, if (filled) Color.White else StudioColors.Ink)
+        StudioStateIcon(symbol, label, selected, if (filled) StudioColors.OnAccent else StudioColors.Ink)
     }
 }
 
@@ -163,7 +204,7 @@ internal fun StudioStateIcon(symbol: StudioSymbol, label: String? = null, select
     Box(Modifier.size(18.dp)) {
         StudioIcon(symbol, Modifier.fillMaxSize(), label, if (selected) StudioColors.Accent else tint)
         if (selected) {
-            Box(Modifier.align(Alignment.BottomEnd).size(9.dp).background(Color.White, CircleShape),
+            Box(Modifier.align(Alignment.BottomEnd).size(9.dp).background(StudioColors.Surface, CircleShape),
                 contentAlignment = Alignment.Center) {
                 StudioIcon(StudioSymbol.Check, Modifier.size(9.dp), tint = StudioColors.Accent)
             }
@@ -172,16 +213,25 @@ internal fun StudioStateIcon(symbol: StudioSymbol, label: String? = null, select
 }
 
 @Composable
-internal fun StudioTool(symbol: StudioSymbol, label: String, onClick: () -> Unit,
-    modifier: Modifier = Modifier, enabled: Boolean = true, tint: Color = StudioColors.Ink) {
-    Column(modifier.heightIn(min = 44.dp).studioPressable(enabled, onClick = onClick).padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-        StudioIcon(symbol, Modifier.size(19.dp), tint = tint)
-        Text(label, color = tint, maxLines = 1, style = TextStyle(
-            fontSize = 11.sp, lineHeight = 13.sp,
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
-        ))
+internal fun FloatingToolbar(modifier: Modifier = Modifier, fill: Color = galleryControlFill(LocalDarkAppearance.current),
+    horizontalInset: Dp = 4.dp, verticalInset: Dp = 6.dp, content: @Composable RowScope.() -> Unit) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Box(Modifier.matchParentSize().padding(horizontal = horizontalInset, vertical = verticalInset)
+            .galleryGlass(fill))
+        Row(verticalAlignment = Alignment.CenterVertically, content = content)
+    }
+}
+
+@Composable
+internal fun FloatingToolbarAction(symbol: StudioSymbol, label: String, onClick: () -> Unit,
+    modifier: Modifier = Modifier, enabled: Boolean = true, active: Boolean = false, tint: Color = Color.Black,
+    iconSize: Dp = 20.dp, touchHeight: Dp = 44.dp) {
+    Box(
+        modifier.widthIn(min = 40.dp).height(touchHeight).studioPressable(enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (active) Box(Modifier.size(28.dp).galleryGlass(StudioColors.Accent.copy(alpha = .68f), insetHighlight = true))
+        Icon(painterResource(symbol.toolbarResource), label, Modifier.size(iconSize), tint = tint)
     }
 }
 
@@ -198,23 +248,9 @@ internal fun CompareButton(photoKey: String?, comparing: Boolean, onCompare: (Bo
             try { tryAwaitRelease() } finally { change(false) }
         })
     }, contentAlignment = Alignment.Center) {
-        val shape = RoundedCornerShape(5.dp)
-        Box(Modifier.size(28.dp).shadow(1.dp, shape).background(Color.White.copy(alpha = .8f), shape),
+        Box(Modifier.size(28.dp).galleryGlass(galleryControlFill(LocalDarkAppearance.current)),
             contentAlignment = Alignment.Center) {
-            StudioIcon(StudioSymbol.Compare, Modifier.size(18.dp), tint = Color(0xFF34383A))
-        }
-    }
-}
-
-@Composable
-internal fun StudioBottomSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            Box(Modifier.matchParentSize().clickable(indication = null, interactionSource = null, onClick = onDismiss))
-            Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(max = maxHeight * .9f)
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(Color.White)
-                .pointerInput(Unit) { detectTapGestures { } }
-                .navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), content = content)
+            StudioIcon(StudioSymbol.Compare, Modifier.size(18.dp), tint = StudioColors.Ink)
         }
     }
 }

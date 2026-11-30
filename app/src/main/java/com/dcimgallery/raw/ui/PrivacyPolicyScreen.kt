@@ -15,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.dcimgallery.raw.BuildConfig
@@ -54,9 +53,11 @@ private fun PrivacyPolicyScreen(requestingConsent: Boolean, onClose: () -> Unit,
     val context = LocalContext.current
     val text = remember(context) { context.assets.open("privacy-policy.txt").bufferedReader().use { it.readText() } }
     BackHandler { if (requestingConsent) onReject() else onClose() }
-    Column(Modifier.fillMaxSize().background(Color.White).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(StudioColors.Surface).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!requestingConsent) StudioIconButton(StudioSymbol.ArrowLeft, "返回", onClose)
+            if (!requestingConsent) FloatingToolbar {
+                FloatingToolbarAction(StudioSymbol.ArrowLeft, "返回", onClose)
+            }
             Text("隐私政策", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = StudioColors.Ink)
             Text("若图", style = MaterialTheme.typography.labelMedium, color = StudioColors.Muted)
         }
@@ -82,6 +83,6 @@ private fun PolicyAction(label: String, onClick: () -> Unit, modifier: Modifier,
     Box(modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
         .background(if (primary) StudioColors.Accent else StudioColors.Tint).clickable(onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = if (primary) Color.White else StudioColors.Ink, style = MaterialTheme.typography.labelLarge)
+        Text(label, color = if (primary) StudioColors.OnAccent else StudioColors.Ink, style = MaterialTheme.typography.labelLarge)
     }
 }

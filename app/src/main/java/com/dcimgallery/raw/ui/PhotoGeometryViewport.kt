@@ -17,8 +17,9 @@ import kotlin.math.min
 /** Transform the photo and mask overlay together; Compose inversely maps mask touch coordinates. */
 @Composable
 internal fun PhotoGeometryViewport(bitmap: Bitmap, geometry: PhotoGeometry, description: String?,
-    modifier: Modifier = Modifier, overlay: @Composable BoxScope.() -> Unit = {}) {
-    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+    modifier: Modifier = Modifier, alignment: Alignment = Alignment.Center,
+    overlay: @Composable BoxScope.() -> Unit = {}) {
+    BoxWithConstraints(modifier, contentAlignment = alignment) {
         val frame = geometry.frame(bitmap.width, bitmap.height)
         val scale = min(maxWidth.value / (frame.width * geometry.crop.width),
             maxHeight.value / (frame.height * geometry.crop.height))

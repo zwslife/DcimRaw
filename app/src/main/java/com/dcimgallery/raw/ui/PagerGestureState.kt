@@ -21,7 +21,7 @@ import kotlin.math.exp
  * - 双指捏合：以触点为中心缩放（1x..5x），可平移，边界钳制
  * - 双击：2.5x 放大（落点居中）/ 复原，200ms 动画
  * - scale=1 时垂直拖动：下滑关闭（位移 + 背景淡出 + 图片微缩），
- *   松手超过 20% 屏高则关闭，否则回弹
+ *   松手超过 12% 屏高则关闭，否则回弹
  *
  * 变换模型：graphicsLayer + transformOrigin(0,0)，
  * 即 screenPoint = contentPoint * scale + offset。
@@ -117,19 +117,22 @@ class PagerGestureState {
 
     /** 未缩放时的单指垂直拖动（下滑关闭），由外层垂直手势探测器驱动。 */
     fun onCloseDrag(amount: Float) {
-        if (!isZoomed) dragY += amount * DRAG_FRICTION
+        if (!isZoomed) dragY = (dragY + amount).coerceAtLeast(0f)
     }
 
     /** 全部手指抬起时调用；返回 true 表示达到关闭阈值。 */
-    fun onGestureEnd(): Boolean {
-        if (!isZoomed && viewSize.height > 0 && abs(dragY) > viewSize.height * CLOSE_THRESHOLD) {
+    fun onGestureEnd(closeDistance: Float): Boolean {
+        if (!isZoomed && viewSize.height > 0 && dragY >= closeDistance) {
             return true
         }
-        if (dragY != 0f) {
-            closeJob?.cancel()
-            closeJob = scope?.launch { animateDragY(0f) }
-        }
+        cancelCloseDrag()
         return false
+    }
+
+    fun cancelCloseDrag() {
+        if (dragY == 0f) return
+        closeJob?.cancel()
+        closeJob = scope?.launch { animateDragY(0f) }
     }
 
     fun onDoubleTap(point: Offset) {
@@ -211,7 +214,5 @@ class PagerGestureState {
         const val MIN_SCALE = 1f
         const val MAX_SCALE = 5f
         const val DOUBLE_TAP_SCALE = 2.5f
-        const val CLOSE_THRESHOLD = 0.20f
-        const val DRAG_FRICTION = 0.85f
     }
 }

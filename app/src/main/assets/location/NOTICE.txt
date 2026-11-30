@@ -1,0 +1,15 @@
+Cities and alternate names: GeoNames, https://www.geonames.org/
+License: Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/
+Sources: https://download.geonames.org/export/dump/cities15000.zip
+         https://download.geonames.org/export/dump/alternatenames/CN.zip
+The data was filtered to locality coordinates and display names, rounded to four decimal places,
+and compressed as UTF-8 tab-delimited text for on-device approximate location lookup.
+
+China county and district boundaries: geoBoundaries CHN ADM3, edition 9469f09 (2017).
+Original contributors: Lee Beryman and OpenStreetMap contributors.
+Source: https://www.geoboundaries.org/api/current/gbOpen/CHN/ADM3/
+License: Open Data Commons Open Database License 1.0, https://opendatacommons.org/licenses/odbl/1-0/
+Attribution: https://www.openstreetmap.org/copyright
+The filtered boundaries, with GeoNames city/district names and rounded coordinates, are available
+as china-districts.bin under ODbL. scripts/build_photo_districts.py describes the binary encoding
+and rebuilds it from the public sources listed above and GeoNames CN.zip.

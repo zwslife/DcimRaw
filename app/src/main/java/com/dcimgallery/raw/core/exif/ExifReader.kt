@@ -2,9 +2,15 @@ package com.dcimgallery.raw.core.exif
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.dcimgallery.raw.core.cr3.Cr3Parser
-import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -21,7 +27,15 @@ data class ExifInfo(
     val whiteBalance: String? = null,
     val imageWidth: Int = 0,
     val imageHeight: Int = 0,
+    val coordinates: PhotoCoordinates? = null,
 )
+
+data class PhotoCoordinates(val latitude: Double, val longitude: Double) {
+    companion object {
+        fun of(latitude: Double, longitude: Double): PhotoCoordinates? =
+            if (latitude in -90.0..90.0 && longitude in -180.0..180.0) PhotoCoordinates(latitude, longitude) else null
+    }
+}
 
 /**
  * EXIF 读取器。
@@ -35,7 +49,6 @@ object ExifReader {
     private const val TAG_IMAGE_LENGTH = 0x0101
     private const val TAG_MAKE = 0x010F
     private const val TAG_MODEL = 0x0110
-    private const val TAG_DATETIME = 0x0132
     private const val TAG_EXPOSURE_TIME = 0x829A
     private const val TAG_FNUMBER = 0x829D
     private const val TAG_ISO = 0x8827
@@ -45,9 +58,26 @@ object ExifReader {
     private const val TAG_WHITE_BALANCE = 0xA403
     private const val TAG_LENS_MODEL = 0xA434
     private const val TAG_FOCAL_35MM = 0xA405
+    private val exifDate = DateTimeFormatter.ofPattern("uuuu:MM:dd HH:mm:ss", Locale.US)
+        .withResolverStyle(ResolverStyle.STRICT)
+    private val displayDate = DateTimeFormatter.ofPattern("uuuu年M月d日 HH:mm", Locale.CHINA)
 
-    fun read(context: Context, uri: Uri, isCr3: Boolean): ExifInfo? =
-        if (isCr3) readCr3(context, uri) ?: readLocal(context, uri) else readLocal(context, uri)
+    fun read(context: Context, uri: Uri, isCr3: Boolean, originalMedia: Boolean = false): ExifInfo? {
+        fun readFile(file: Uri) = if (isCr3) readCr3(context, file) ?: readLocal(context, file) else readLocal(context, file)
+        val original = if (Build.VERSION.SDK_INT >= 29 && originalMedia) {
+            readFile(MediaStore.setRequireOriginal(uri))
+        } else null
+        return original ?: readFile(uri)
+    }
+
+    fun readMediaCaptureDate(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(MediaStore.Images.Media.DATE_TAKEN), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            cursor.getLong(0).takeIf { it > 0 }?.let {
+                Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(displayDate)
+            }
+        }
+    }.getOrNull()
 
     // ---- 外接 CR3：CMT 盒 TIFF ----
 
@@ -56,10 +86,9 @@ object ExifReader {
             val parser = Cr3Parser.open(pfd)
             val cmt1 = parser.readCmtBox("CMT1")?.let(TiffReader::parse).orEmpty()
             val cmt2 = parser.readCmtBox("CMT2")?.let(TiffReader::parse).orEmpty()
+            val gps = parser.readCmtBox("CMT4")?.let(TiffReader::parse).orEmpty()
             ExifInfo(
-                dateTimeText = formatDate(
-                    (cmt2[TAG_DATETIME_ORIGINAL] as? String) ?: (cmt1[TAG_DATETIME] as? String),
-                ),
+                dateTimeText = formatDate(cmt2[TAG_DATETIME_ORIGINAL] as? String),
                 camera = listOfNotNull(cmt1[TAG_MAKE] as? String, cmt1[TAG_MODEL] as? String)
                     .joinToString(" ").trim().ifBlank { null },
                 lens = cmt2[TAG_LENS_MODEL] as? String,
@@ -83,6 +112,7 @@ object ExifReader {
                 },
                 imageWidth = ((cmt1[TAG_IMAGE_WIDTH] as? Long) ?: 0L).toInt(),
                 imageHeight = ((cmt1[TAG_IMAGE_LENGTH] as? Long) ?: 0L).toInt(),
+                coordinates = cr3Coordinates(gps),
             )
         }
     }.getOrNull()
@@ -93,10 +123,7 @@ object ExifReader {
         context.contentResolver.openInputStream(uri)?.use { input ->
             val exif = ExifInterface(input)
             ExifInfo(
-                dateTimeText = formatDate(
-                    exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
-                        ?: exif.getAttribute(ExifInterface.TAG_DATETIME),
-                ),
+                dateTimeText = formatDate(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)),
                 camera = listOfNotNull(
                     exif.getAttribute(ExifInterface.TAG_MAKE),
                     exif.getAttribute(ExifInterface.TAG_MODEL),
@@ -124,6 +151,7 @@ object ExifReader {
                 },
                 imageWidth = exif.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0),
                 imageHeight = exif.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0),
+                coordinates = exif.latLong?.let { PhotoCoordinates.of(it[0], it[1]) },
             )
         }
     }.getOrNull()
@@ -146,10 +174,21 @@ object ExifReader {
 
     private fun formatDate(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
-        return runCatching {
-            val parsed = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).parse(raw.trim())
-                ?: return null
-            SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.CHINA).format(parsed)
-        }.getOrNull()
+        return runCatching { LocalDateTime.parse(raw.trim(), exifDate).format(displayDate) }.getOrNull()
+    }
+
+    private fun cr3Coordinates(gps: Map<Int, Any>): PhotoCoordinates? {
+        fun degrees(tag: Int, positive: String, negative: String): Double? {
+            val components = gps[tag] as? DoubleArray ?: return null
+            if (components.size != 3 || components.any { !it.isFinite() || it < 0 } ||
+                components[1] >= 60 || components[2] >= 60) return null
+            val value = components[0] + components[1] / 60 + components[2] / 3600
+            return when ((gps[tag - 1] as? String)?.uppercase(Locale.US)) {
+                positive -> value
+                negative -> -value
+                else -> null
+            }
+        }
+        return PhotoCoordinates.of(degrees(2, "N", "S") ?: return null, degrees(4, "E", "W") ?: return null)
     }
 }

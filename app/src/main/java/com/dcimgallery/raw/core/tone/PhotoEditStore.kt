@@ -8,19 +8,61 @@ import java.io.File
 import java.security.MessageDigest
 import com.dcimgallery.raw.core.geometry.CropRect
 import com.dcimgallery.raw.core.geometry.PhotoGeometry
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** 非破坏性编辑保存在应用私有目录，原始 CR3 不会被修改。 */
 class PhotoEditStore(context: Context) {
     private val directory = File(context.filesDir, "photo-edits").apply { mkdirs() }
+    private val thumbnailPrefs = context.getSharedPreferences("photo-thumbnail-revisions", Context.MODE_PRIVATE)
+    private val _thumbnailRevisions = MutableStateFlow(thumbnailPrefs.all.mapNotNull { (uri, value) ->
+        (value as? Long)?.let { uri to it }
+    }.toMap())
+    internal val thumbnailRevisions = _thumbnailRevisions.asStateFlow()
+    private val copyPrefs = context.getSharedPreferences("photo-edit-copies", Context.MODE_PRIVATE)
+
+    internal fun publishedCopy(uri: String): String? {
+        val record = copyPrefs.getString(uri, null) ?: return null
+        return record.substringAfter('|').takeIf {
+            record.substringBefore('|').toLongOrNull() == _thumbnailRevisions.value[uri]
+        }
+    }
+
+    internal fun markPublishedCopy(uri: String, copyUri: String) {
+        copyPrefs.edit().putString(uri, "${_thumbnailRevisions.value[uri]}|$copyUri").apply()
+    }
+
+    @Synchronized
+    internal fun clearAfterOverwrite(uri: String) {
+        file(uri).delete()
+        copyPrefs.edit().remove(uri).apply()
+        refreshThumbnail(uri)
+    }
+
+    @Synchronized
+    internal fun refreshThumbnail(uri: String) {
+        val next = maxOf(System.currentTimeMillis(), (_thumbnailRevisions.value[uri] ?: 0L) + 1)
+        thumbnailPrefs.edit().putLong(uri, next).apply()
+        _thumbnailRevisions.value += (uri to next)
+    }
     private fun file(uri: String): AtomicFile {
+        val hex = "0123456789abcdef"
         val key = MessageDigest.getInstance("SHA-256").digest(uri.toByteArray())
-            .joinToString("") { "%02x".format(it.toInt() and 255) }
-        return AtomicFile(File(directory, "$key.json"))
+        val name = buildString(69) {
+            key.forEach { byte ->
+                append(hex[(byte.toInt() and 255) ushr 4])
+                append(hex[byte.toInt() and 15])
+            }
+            append(".json")
+        }
+        return AtomicFile(File(directory, name))
     }
 
     @Synchronized
     fun load(uri: String): PhotoEdits? = runCatching {
-        val root = JSONObject(file(uri).readFully().toString(Charsets.UTF_8))
+        val target = file(uri)
+        if (!target.baseFile.isFile && !File(directory, target.baseFile.name + ".bak").isFile) return null
+        val root = JSONObject(target.readFully().toString(Charsets.UTF_8))
         val masks = root.optJSONArray("masks") ?: JSONArray()
         PhotoEdits(readTone(root.getJSONObject("tone")), List(masks.length()) { i ->
             val mask = masks.getJSONObject(i)
@@ -52,6 +94,13 @@ class PhotoEditStore(context: Context) {
 
     @Synchronized
     fun save(uri: String, edits: PhotoEdits) {
+        val previous = load(uri)
+        if (edits == (previous ?: PhotoEdits())) return
+        if (edits == PhotoEdits()) {
+            file(uri).delete()
+            refreshThumbnail(uri)
+            return
+        }
         val root = JSONObject().put("version", 5).put("tone", toneJson(edits.tone))
         val geometry = edits.geometry.normalized()
         root.put("geometry", JSONObject().put("quarterTurns", geometry.quarterTurns)
@@ -81,10 +130,16 @@ class PhotoEditStore(context: Context) {
             target.failWrite(stream)
             throw error
         }
+        if (edits.hasVisibleChanges || previous?.hasVisibleChanges == true) refreshThumbnail(uri)
     }
 
     @Synchronized
-    fun delete(uri: String) = file(uri).delete()
+    fun delete(uri: String) {
+        file(uri).delete()
+        copyPrefs.edit().remove(uri).apply()
+        thumbnailPrefs.edit().remove(uri).apply()
+        _thumbnailRevisions.value -= uri
+    }
 
     private fun toneJson(t: ToneParams) = JSONObject().apply {
         put("exposure", t.exposure.toDouble()); put("contrast", t.contrast.toDouble())

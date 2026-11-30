@@ -1,6 +1,7 @@
 package com.dcimgallery.raw.core.raw
 
 import android.content.ContentValues
+import android.content.IntentSender
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -9,14 +10,20 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.LruCache
+import androidx.core.content.FileProvider
 import com.dcimgallery.raw.GalleryApp
 import com.dcimgallery.raw.core.tone.ToneParams
 import com.dcimgallery.raw.core.tone.MaskLayer
-import com.dcimgallery.raw.core.tone.MaskRenderCache
+import com.dcimgallery.raw.core.tone.PhotoEdits
+import com.dcimgallery.raw.core.tone.render
 import com.dcimgallery.raw.core.cr3.Cr3Parser
 import com.dcimgallery.raw.core.cr3.extractFullJpegPreview
 import com.dcimgallery.raw.core.geometry.PhotoGeometry
-import com.dcimgallery.raw.core.geometry.PhotoGeometryRenderer
+import com.dcimgallery.raw.data.db.PhotoEntity
+import java.io.File
+import java.io.InputStream
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -76,24 +83,7 @@ class RawDecodeRepository(private val app: GalleryApp) {
     private fun decodeOnce(uriString: String, isCr3: Boolean): Bitmap {
         val uri = Uri.parse(uriString)
         if (!isCr3) {
-            val decoded = app.contentResolver.openInputStream(uri)?.use { input ->
-                BitmapFactory.decodeStream(input, null, BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                    inPreferredColorSpace = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB)
-                })
-            } ?: throw RuntimeException("图片格式无法解码")
-            val matrix = runCatching {
-                app.contentResolver.openInputStream(uri)?.use { input ->
-                    val exif = ExifInterface(input)
-                    Matrix().apply {
-                        if (exif.isFlipped) postScale(-1f, 1f)
-                        postRotate(exif.rotationDegrees.toFloat())
-                    }
-                }
-            }.getOrNull()
-            if (matrix == null || matrix.isIdentity) return decoded
-            return Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-                .also { corrected -> if (corrected !== decoded) decoded.recycle() }
+            return decodeStill { app.contentResolver.openInputStream(uri) }
         }
         val pfd = app.contentResolver.openFileDescriptor(Uri.parse(uriString), "r")
             ?: throw RuntimeException("无法打开文件描述符")
@@ -102,6 +92,54 @@ class RawDecodeRepository(private val app: GalleryApp) {
             return RawDecoder.decodeFd(fd, false)
                 ?: throw RuntimeException("RAW 解码返回空")
         }
+    }
+
+    private fun decodeStill(open: () -> InputStream?): Bitmap {
+        val decoded = open()?.use { input ->
+            BitmapFactory.decodeStream(input, null, BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inPreferredColorSpace = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB)
+            })
+        } ?: error("图片格式无法解码")
+        val matrix = runCatching {
+            open()?.use { input ->
+                val exif = ExifInterface(input)
+                Matrix().apply {
+                    if (exif.isFlipped) postScale(-1f, 1f)
+                    postRotate(exif.rotationDegrees.toFloat())
+                }
+            }
+        }.getOrNull()
+        if (matrix == null || matrix.isIdentity) return decoded
+        return Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            .also { corrected -> if (corrected !== decoded) decoded.recycle() }
+    }
+
+    internal suspend fun overwritePhoto(
+        photo: PhotoEntity, edits: PhotoEdits, authorize: suspend (IntentSender) -> Boolean,
+    ): PhotoOverwriteResult = withContext(Dispatchers.IO) {
+        val result = PhotoOverwrite(app).save(Uri.parse(photo.uri), authorize,
+            onSaved = { app.photoEdits.clearAfterOverwrite(photo.uri) }) { original, format, staged ->
+            val source = decodeStill(original::inputStream)
+            var frame = source
+            var encoded = false
+            try {
+                frame = edits.render(source)
+                check(staged.outputStream().buffered().use { frame.compress(format, 96, it) }) {
+                    "无法编码编辑后的照片"
+                }
+                PhotoOverwrite.preserveExif(original, staged, frame.width, frame.height)
+                encoded = true
+                frame
+            } finally {
+                if (frame !== source || !encoded) source.recycle()
+                if (frame !== source && !encoded) frame.recycle()
+            }
+        }
+        if (result is PhotoOverwriteResult.Updated) {
+            decodeMutex.withLock { memCache.put(photo.uri, result.bitmap) }
+        }
+        result
     }
 
     /** Copy the camera's embedded JPEG bytes directly, preserving its metadata and compression. */
@@ -148,60 +186,86 @@ class RawDecodeRepository(private val app: GalleryApp) {
     suspend fun exportJpeg(uriString: String, displayName: String, tone: ToneParams,
         masks: List<MaskLayer> = emptyList(), geometry: PhotoGeometry = PhotoGeometry()): String? =
         withContext(Dispatchers.IO) {
-            var pending: Uri? = null
-            var colored: Bitmap? = null
-            var transformed: Bitmap? = null
             try {
-                val bitmap = decode(uriString) ?: return@withContext "图片解码失败"
-                val colorBitmap = if (tone.isNeutral && masks.none { it.enabled && !it.tone.isNeutral }) {
-                    bitmap
-                } else {
-                    val data = tone.toRenderData()
-                    val dst = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).also { colored = it }
-                    if (!RawDecoder.renderToneFull(bitmap, data.matrix, data.lut, data.hsl, data.effects, dst) ||
-                        !MaskRenderCache().apply(dst, masks)) {
-                        return@withContext "调色渲染失败"
-                    }
-                    dst
-                }
-                val outBitmap = PhotoGeometryRenderer.render(colorBitmap, geometry).also {
-                    if (it !== colorBitmap) transformed = it
-                }
-
-                val resolver = app.contentResolver
-                val fileName = displayName.substringBeforeLast('.') + ".jpg"
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/CR3相册")
-                        put(MediaStore.Images.Media.IS_PENDING, 1)
-                    }
-                }
-                val itemUri = resolver.insert(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values,
-                ) ?: return@withContext "系统相册写入被拒绝"
-                pending = itemUri
-
-                val written = resolver.openOutputStream(itemUri)?.use { out ->
-                    outBitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-                } ?: false
-                if (!written) {
-                    return@withContext "文件写入失败"
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    values.clear()
-                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                    check(resolver.update(itemUri, values, null, null) > 0) { "无法发布相册文件" }
-                }
-                pending = null
+                publishJpeg(uriString, displayName.substringBeforeLast('.'), PhotoEdits(tone, masks, geometry))
                 null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.message ?: "未知错误"
-            } finally {
-                transformed?.recycle()
-                colored?.recycle()
-                pending?.let { runCatching { app.contentResolver.delete(it, null, null) } }
             }
         }
+
+    internal suspend fun saveEditedCopy(photo: PhotoEntity, edits: PhotoEdits): Uri =
+        withContext(Dispatchers.IO) {
+            publishJpeg(photo.uri, photo.displayName.substringBeforeLast('.') + "_修图", edits,
+                photo.takenAt.takeIf { it > 0 })
+        }
+
+    private suspend fun publishJpeg(uriString: String, name: String, edits: PhotoEdits, dateTaken: Long? = null): Uri {
+        val resolver = app.contentResolver
+        return withJpegBitmap(uriString, edits.tone, edits.masks, edits.geometry) { bitmap ->
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "$name.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                dateTaken?.let { put(MediaStore.Images.Media.DATE_TAKEN, it) }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/CR3相册")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val item = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)) {
+                "系统相册写入被拒绝"
+            }
+            var published = false
+            try {
+                check(resolver.openOutputStream(item)?.use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) } == true) {
+                    "文件写入失败"
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val ready = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                    check(resolver.update(item, ready, null, null) > 0) { "无法发布相册文件" }
+                }
+                published = true
+                item
+            } finally {
+                if (!published) runCatching { resolver.delete(item, null, null) }
+            }
+        }
+    }
+
+    /** Stage an edited JPEG for a read-only, one-time system sharing intent. */
+    suspend fun prepareSharedJpeg(uriString: String, displayName: String, tone: ToneParams,
+        masks: List<MaskLayer>, geometry: PhotoGeometry): Uri = withContext(Dispatchers.IO) {
+        val directory = File(app.cacheDir, "photo-shares")
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        directory.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+        val staged = File(directory, UUID.randomUUID().toString())
+        check(staged.mkdirs()) { "无法创建分享缓存" }
+        try {
+            val name = displayName.substringBeforeLast('.').replace('/', '_').replace('\\', '_')
+                .filterNot { it.isISOControl() }.take(55).trim('.').ifBlank { "Ruotu" }
+            val file = File(staged, "$name.jpg")
+            withJpegBitmap(uriString, tone, masks, geometry) { outBitmap ->
+                check(file.outputStream().buffered().use { out ->
+                    outBitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                }) { "文件写入失败" }
+            }
+            FileProvider.getUriForFile(app, "${app.packageName}.photo-share", file)
+        } catch (e: Exception) {
+            staged.deleteRecursively()
+            throw e
+        }
+    }
+
+    private suspend fun <T> withJpegBitmap(uriString: String, tone: ToneParams, masks: List<MaskLayer>,
+        geometry: PhotoGeometry, write: (Bitmap) -> T): T {
+        val source = checkNotNull(decode(uriString)) { "图片解码失败" }
+        val frame = PhotoEdits(tone, masks, geometry).render(source)
+        try {
+            return write(frame)
+        } finally {
+            if (frame !== source) frame.recycle()
+        }
+    }
 }

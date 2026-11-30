@@ -2,6 +2,7 @@ package com.dcimgallery.raw.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.content.Context
 import android.provider.MediaStore
@@ -9,43 +10,80 @@ import android.provider.Settings
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.activity.result.IntentSenderRequest
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dcimgallery.raw.MainViewModel
+import com.dcimgallery.raw.core.coil.GalleryThumbnail
 import com.dcimgallery.raw.core.exif.ExifInfo
 import com.dcimgallery.raw.core.exif.ExifReader
+import com.dcimgallery.raw.core.exif.PhotoPlaceIndex
 import com.dcimgallery.raw.core.raw.PhotoFormatProbe
 import com.dcimgallery.raw.core.raw.PhotoFileType
+import com.dcimgallery.raw.core.media.requiredMediaPermissions
+import com.dcimgallery.raw.core.media.videoReadPermissions
 import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
 import com.dcimgallery.raw.data.db.PhotoEntity
+import com.dcimgallery.raw.data.db.isVideo
+import com.dcimgallery.raw.data.scan.TrashedPhoto
+import com.dcimgallery.raw.ui.theme.LocalDarkAppearance
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
 fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val context = LocalContext.current
     var pendingDelete by remember { mutableStateOf<List<PhotoEntity>?>(null) }
+    var pendingPurge by remember { mutableStateOf<List<TrashedPhoto>?>(null) }
     var deleteAwaitingPermission by remember { mutableStateOf<List<PhotoEntity>?>(null) }
+    var rejectPendingDeletion by remember { mutableStateOf<(() -> Unit)?>(null) }
     val deletionPreferences = remember(context) { context.getSharedPreferences("photo-deletion", Context.MODE_PRIVATE) }
     var showMediaManagement by remember { mutableStateOf(false) }
     var deleteAfterManagement by remember { mutableStateOf<List<PhotoEntity>?>(null) }
@@ -73,11 +111,44 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     }
     val deletePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val requested = deleteAwaitingPermission; deleteAwaitingPermission = null
-        if (granted && requested != null) viewModel.deletePhotos(requested)
-        else Toast.makeText(context, "未获得照片删除权限，照片未删除", Toast.LENGTH_SHORT).show()
+        val onRejected = rejectPendingDeletion; rejectPendingDeletion = null
+        if (granted && requested != null) viewModel.deletePhotos(requested, onRejected)
+        else {
+            onRejected?.invoke()
+            Toast.makeText(context, "未获得照片删除权限，照片未删除", Toast.LENGTH_SHORT).show()
+        }
     }
     val deleteAuthorizationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         viewModel.onDeleteAuthorizationResult(it.resultCode == Activity.RESULT_OK)
+    }
+    var restoreAwaitingPermission by remember { mutableStateOf<List<TrashedPhoto>?>(null) }
+    val restorePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val items = restoreAwaitingPermission.orEmpty()
+        restoreAwaitingPermission = null
+        viewModel.restorePhotos(if (granted) items else items.filter { it.photo.source != "local" })
+        if (!granted) Toast.makeText(context, "未获得存储写入权限，本机媒体未恢复", Toast.LENGTH_SHORT).show()
+    }
+    fun restoreItems(items: List<TrashedPhoto>) {
+        if (Build.VERSION.SDK_INT <= 28 && items.any { it.photo.source == "local" } &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            restoreAwaitingPermission = items
+            restorePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else viewModel.restorePhotos(items)
+    }
+    val editWriteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        viewModel.onEditWriteResult(it.resultCode == Activity.RESULT_OK)
+    }
+    val editAuthorization by viewModel.editWriteAuthorization.collectAsState()
+    LaunchedEffect(editAuthorization?.id) {
+        editAuthorization?.takeIf { !it.launched }?.let { request ->
+            viewModel.markEditWriteLaunched(request.id)
+            try { editWriteLauncher.launch(IntentSenderRequest.Builder(request.sender).build()) }
+            catch (_: Exception) { viewModel.onEditWriteResult(false) }
+        }
+    }
+    val legacyEditWriteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.finishEditing(true)
+        else Toast.makeText(context, "未获得存储写入权限，编辑尚未保存", Toast.LENGTH_SHORT).show()
     }
     val authorization by viewModel.deleteAuthorization.collectAsState()
     LaunchedEffect(authorization?.id) {
@@ -87,16 +158,21 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
             catch (_: Exception) { viewModel.onDeleteAuthorizationResult(false) }
         }
     }
-    fun confirmDeletion(requested: List<PhotoEntity>) {
+    fun confirmDeletion(
+        requested: List<PhotoEntity>,
+        showManagementHint: Boolean = true,
+        onRejected: (() -> Unit)? = null,
+    ) {
         if (Build.VERSION.SDK_INT <= 28 && requested.any { it.source == "local" } &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             deleteAwaitingPermission = requested
+            rejectPendingDeletion = onRejected
             deletePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        } else if (Build.VERSION.SDK_INT >= 31 && requested.any { it.source == "local" } &&
+        } else if (showManagementHint && Build.VERSION.SDK_INT >= 31 && requested.any { it.source == "local" } &&
             !canManageMedia() && !deletionPreferences.getBoolean("management-explained", false)) {
             deleteAfterManagement = requested
             showMediaManagement = true
-        } else viewModel.deletePhotos(requested)
+        } else viewModel.deletePhotos(requested, onRejected)
     }
     var pendingExport by remember { mutableStateOf<Pair<PhotoEntity, Boolean>?>(null) }
     val exportPermissionLauncher = rememberLauncherForActivityResult(
@@ -118,28 +194,40 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         } else if (embedded) viewModel.exportEmbeddedJpeg(photo) else viewModel.export(photo)
     }
     val lifecycleOwner = LocalLifecycleOwner.current
+    fun canReadMediaLocation() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+    var mediaLocationGranted by remember { mutableStateOf(canReadMediaLocation()) }
+    val mediaLocationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        mediaLocationGranted = canReadMediaLocation()
+    }
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) viewModel.persistEdits()
-            if (event == Lifecycle.Event.ON_START) {
+            if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.onForeground()
                 mediaManagementGranted = canManageMedia()
+                mediaLocationGranted = canReadMediaLocation()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val treeUri by viewModel.treeUri.collectAsState()
-    val photos by viewModel.photos.collectAsState()
+    val gallery by viewModel.galleryContent.collectAsState()
+    val photos = gallery.photos
     val gallerySource by viewModel.gallerySource.collectAsState()
+    val album = gallery.album
+    val openAlbum = gallery.selection.takeIf { album != null }
+    val favoriteUris by viewModel.favoriteUris.collectAsState()
     val editHistory by viewModel.editHistory.collectAsState()
-    val gridItems by viewModel.gridItems.collectAsState()
     val scanning by viewModel.scanning.collectAsState()
     val driveReadable by viewModel.driveReadable.collectAsState()
     val selected by viewModel.selectedIndex.collectAsState()
+    val deletionLanding by viewModel.previewDeletionLanding.collectAsState()
     val decodedMap by viewModel.decodedMap.collectAsState()
     val exporting by viewModel.exporting.collectAsState()
-    val hasMediaPermission by viewModel.hasMediaPermission.collectAsState()
+    val mediaAccess by viewModel.localMediaPermissions.collectAsState()
+    val hasMediaPermission = mediaAccess.any
     val toneParams by viewModel.toneParams.collectAsState()
     val tonePreview by viewModel.tonePreview.collectAsState()
     val toneFull by viewModel.toneFull.collectAsState()
@@ -147,6 +235,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val geometry by viewModel.geometry.collectAsState()
     val editingUri by viewModel.editingUri.collectAsState()
     val editBusy by viewModel.editBusy.collectAsState()
+    val editCopyReason by viewModel.editCopyReason.collectAsState()
     val canPasteEdits by viewModel.canPasteEdits.collectAsState()
     val toast by viewModel.toast.collectAsState()
     val selecting by viewModel.selecting.collectAsState()
@@ -154,7 +243,58 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val deleting by viewModel.deleting.collectAsState()
 
     // 网格滚动状态提升到此处保活：进出大图页不丢失浏览位置
-    val gridState = rememberLazyGridState()
+    val rootGridState = rememberLazyGridState()
+    val albumListState = rememberLazyGridState()
+    val albumGridState by rememberUpdatedState(key(openAlbum) { rememberLazyGridState() })
+    val recentGridState = rememberLazyGridState()
+    var showsAlbums by rememberSaveable { mutableStateOf(false) }
+    var showsRecentlyDeleted by rememberSaveable { mutableStateOf(false) }
+    var recentPreviewUri by rememberSaveable { mutableStateOf<String?>(null) }
+    val recentlyDeleted by viewModel.recentlyDeleted.collectAsState()
+    val recentPhotos by remember { derivedStateOf { recentlyDeleted.items.map { it.photo } } }
+    val previewPhotos by remember { derivedStateOf { if (showsRecentlyDeleted) recentPhotos else gallery.photos } }
+    val previewIndex by remember {
+        derivedStateOf { if (showsRecentlyDeleted) recentPhotos.indexOfFirst { it.uri == recentPreviewUri } else selected }
+    }
+    val viewing by remember { derivedStateOf { previewIndex >= 0 && previewPhotos.isNotEmpty() } }
+    fun returnToAlbumList() {
+        if (deleting) return
+        showsAlbums = true
+        recentPreviewUri = null
+        showsRecentlyDeleted = false
+        viewModel.setRecentlyDeletedVisible(false)
+        viewModel.selectAlbum(null)
+    }
+    DisposableEffect(viewModel) {
+        viewModel.setRecentlyDeletedVisible(showsRecentlyDeleted)
+        onDispose { viewModel.setRecentlyDeletedVisible(false) }
+    }
+    BackHandler((showsAlbums || album != null || showsRecentlyDeleted) && !viewing && !selecting) {
+        if (!deleting) {
+            if (showsRecentlyDeleted || album != null) returnToAlbumList()
+            else showsAlbums = false
+        }
+    }
+    val viewerState = rememberSaveableStateHolder()
+    LaunchedEffect(recentPreviewUri, previewIndex, recentlyDeleted.loading) {
+        if (showsRecentlyDeleted && previewIndex < 0 && !recentlyDeleted.loading) recentPreviewUri = null
+        if (recentPreviewUri == null) viewerState.removeState("recent-preview")
+    }
+    val density = LocalDensity.current
+    val galleryHeaderBottom = WindowInsets.safeDrawing.getTop(density) + with(density) { GalleryHeaderHeight.roundToPx() }
+    var openingPhoto by remember { mutableStateOf<PhotoOpenOrigin?>(null) }
+    var editingOrigin by remember { mutableStateOf<PhotoEditOrigin?>(null) }
+    var presentedEditor by remember { mutableStateOf<String?>(null) }
+    val editorReturn = remember { Animatable(0f) }
+    LaunchedEffect(editingUri, editBusy) {
+        if (editingUri == null && !editBusy) editingOrigin = null
+    }
+    LaunchedEffect(selected) {
+        if (selected < 0) {
+            openingPhoto = null
+            viewerState.removeState("preview")
+        }
+    }
 
     val treeLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
@@ -164,8 +304,19 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
 
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { grants ->
-        viewModel.onMediaPermissionResult(grants.values.any { it })
+    ) {
+        viewModel.onMediaPermissionResult()
+    }
+    var videoPermissionRequested by rememberSaveable { mutableStateOf(false) }
+    fun requestVideoAccess() {
+        val permissions = videoReadPermissions()
+        if (!mediaAccess.selected && videoPermissionRequested &&
+            (context as? Activity)?.shouldShowRequestPermissionRationale(permissions.first()) == false) {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+        } else {
+            videoPermissionRequested = true
+            mediaPermissionLauncher.launch(permissions)
+        }
     }
 
     LaunchedEffect(treeUri) {
@@ -181,15 +332,215 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     }
 
     val hasAnySource = treeUri != null || hasMediaPermission
-    val editingPhoto = photos.firstOrNull { it.uri == editingUri }
-    val editingDecoded = editingUri?.let { decodedMap[it] }
+    val localSource = gallerySource?.let { it == "local" } ?: hasMediaPermission
+    val chooseLocal = {
+        if (hasMediaPermission) viewModel.selectGallerySource("local")
+        else mediaPermissionLauncher.launch(requiredMediaPermissions())
+    }
+    val chooseDirectory = { viewModel.selectGallerySource("external") }
+    val pickDirectory = { treeLauncher.launch(null) }
+    val manageMediaAccess = if (mediaAccess.allPhotos && mediaAccess.allVideos) null
+        else ({ mediaPermissionLauncher.launch(requiredMediaPermissions()) })
+    val manageDeletion = if (Build.VERSION.SDK_INT >= 31) ({ showMediaManagement = true }) else null
+    val editorUri = editingUri ?: presentedEditor
+    val editingPhoto = photos.firstOrNull { it.uri == editorUri }
+    val editingDecoded = editorUri?.let { decodedMap[it] }
+    val hasEditor = editingPhoto != null && editingDecoded != null
+    val returningFromEditor = editingUri == null && hasEditor && selected >= 0 && hasAnySource
+    SideEffect { if (editingUri != null && hasEditor) presentedEditor = editingUri }
+    LaunchedEffect(editingUri, returningFromEditor) {
+        if (returningFromEditor) {
+            editorReturn.animateTo(1f, tween(285, easing = FastOutSlowInEasing))
+            presentedEditor = null
+        } else {
+            editorReturn.snapTo(0f)
+            if (editingUri == null) presentedEditor = null
+        }
+    }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        when {
-            editingPhoto != null && editingDecoded != null -> PhotoEditorScreen(
+        Box(Modifier.fillMaxSize().behindPhotoSheet(!pendingDelete.isNullOrEmpty() || !pendingPurge.isNullOrEmpty() || showMediaManagement)) {
+            val showGallery = !hasEditor || editingOrigin != null || returningFromEditor
+            if (showGallery && !hasAnySource) PermissionScreen(
+                onGrantLocal = { mediaPermissionLauncher.launch(requiredMediaPermissions()) },
+                onPickDirectory = { treeLauncher.launch(null) },
+            )
+            else if (showGallery) BoxWithConstraints(Modifier.fillMaxSize()) {
+                val content = gallery
+                val album = content.album
+                val gridState = when {
+                    showsRecentlyDeleted -> recentGridState
+                    album != null -> albumGridState
+                    else -> rootGridState
+                }
+                val galleryPositioning = remember(gridState) { Mutex() }
+                val thumbnailEdge = with(density) {
+                    GalleryThumbnail.bucket(((maxWidth - 6.dp) / GalleryColumnCount).roundToPx())
+                }
+                val backdrop = rememberGalleryGlassBackdrop(!viewing)
+                GalleryGlassBox(Modifier.fillMaxSize(), backdrop) {
+                    if (showsAlbums && album == null && !showsRecentlyDeleted && !viewing) {
+                        val albums by viewModel.albums.collectAsState()
+                        val dark = LocalDarkAppearance.current
+                        val openPrivacy = LocalOpenPrivacyPolicy.current
+                        AlbumsScreen(albums, albumListState,
+                            { filter ->
+                                showsAlbums = true
+                                viewModel.selectAlbum(filter)
+                            }, {
+                                recentGridState.requestScrollToItem(0)
+                                viewModel.setRecentlyDeletedVisible(true)
+                                showsRecentlyDeleted = true
+                            }) {
+                            FloatingToolbar(Modifier.width(44.dp), fill = galleryControlFill(dark),
+                                horizontalInset = 1.dp, verticalInset = GalleryTopControlInset) {
+                                GallerySourceMenu(localSource, treeUri != null, chooseLocal, chooseDirectory,
+                                    pickDirectory, manageMediaAccess, openPrivacy, mediaManagementGranted,
+                                    manageDeletion, dark, galleryControlInk(dark), enabled = !deleting)
+                            }
+                        }
+                    } else key(content.selection.takeIf { album != null }, showsRecentlyDeleted) {
+                        GridScreen(
+                            photos = previewPhotos, interactive = !viewing,
+                            thumbnailEdge = thumbnailEdge,
+                            gridState = gridState,
+                            scanning = scanning,
+                            onChangeDir = pickDirectory,
+                            onOpen = { uri ->
+                                openingPhoto = gridState.photoTileBounds(uri)?.let { PhotoOpenOrigin(uri, it) }
+                                if (showsRecentlyDeleted) recentPreviewUri = uri else viewModel.openPhoto(uri)
+                            },
+                            localSource = localSource,
+                            directoryGranted = treeUri != null, directoryReadable = driveReadable,
+                            onLocal = chooseLocal,
+                            onDirectory = chooseDirectory,
+                            onMediaAccess = manageMediaAccess,
+                            onVideoAccess = if (mediaAccess.allVideos) null else ::requestVideoAccess,
+                            selecting = selecting && !showsRecentlyDeleted, selectedUris = selectedUris, deleting = deleting,
+                            favoriteUris = favoriteUris,
+                            originalMedia = mediaLocationGranted,
+                            onBeginSelection = viewModel::enterSelection, onToggleSelection = viewModel::toggleSelection,
+                            onDragSelection = viewModel::setSelectedPhotos,
+                            onSelectAll = viewModel::selectAllPhotos, onCancelSelection = viewModel::cancelSelection,
+                            onDeleteSelected = { pendingDelete = content.photos.filter { it.uri in selectedUris } },
+                            mediaManagementGranted = mediaManagementGranted,
+                            onManageMedia = manageDeletion,
+                            albumTitle = if (showsRecentlyDeleted) "最近删除" else album?.title,
+                            loadingAlbum = content.loadingAlbum && !showsRecentlyDeleted,
+                            onBackToAlbums = if (album != null || showsRecentlyDeleted) ::returnToAlbumList else null,
+                            homeTabs = album == null && !showsRecentlyDeleted,
+                            recentlyDeleted = recentlyDeleted.takeIf { showsRecentlyDeleted },
+                            onRetryRecentlyDeleted = viewModel::refreshRecentlyDeleted,
+                            onPurgeAll = { pendingPurge = recentlyDeleted.items },
+                            onRestoreAll = { restoreItems(recentlyDeleted.items) },
+                        )
+                    }
+                    if (!viewing && !selecting && album == null && !showsRecentlyDeleted && !hasEditor) {
+                        GalleryHomeTabs(showsAlbums, { showsAlbums = it }, Modifier.align(Alignment.BottomCenter))
+                    }
+                }
+                if (viewing) viewerState.SaveableStateProvider(if (showsRecentlyDeleted) "recent-preview" else "preview") {
+                    PhotoPagerScreen(
+                        photos = previewPhotos,
+                        thumbnailEdge = thumbnailEdge,
+                        initialIndex = previewIndex,
+                        deletionLanding = deletionLanding.takeUnless { showsRecentlyDeleted },
+                        decodedMap = decodedMap,
+                        exporting = exporting,
+                        deleting = deleting,
+                        editBusy = editBusy,
+                        editorReturning = returningFromEditor,
+                        editorReturnProgress = { editorReturn.value },
+                        favoriteUris = favoriteUris,
+                        onToggleFavorite = { viewModel.updateFavorite(it) },
+                        onQuickFavorite = { viewModel.updateFavorite(it, addOnly = true) },
+                        onBeginEditing = { uri, origin ->
+                            viewModel.beginEditing(uri)?.also { editingOrigin = origin }
+                        },
+                        toneParams = if (showsRecentlyDeleted) emptyMap() else toneParams,
+                        tonePreview = tonePreview.takeUnless { showsRecentlyDeleted },
+                        toneFull = toneFull.takeUnless { showsRecentlyDeleted },
+                        masks = if (showsRecentlyDeleted) emptyMap() else masks,
+                        geometry = if (showsRecentlyDeleted) emptyMap() else geometry,
+                        canPasteEdits = canPasteEdits,
+                        onCopyEdits = viewModel::copyEdits,
+                        onPasteEdits = viewModel::pasteEdits,
+                        onResetEdits = viewModel::resetEdits,
+                        loadExif = { photo ->
+                            withContext(Dispatchers.IO) {
+                                if (photo.isVideo) {
+                                    val date = photo.takenAt.takeIf { it > 0 }?.let {
+                                        VideoCaptureDate.format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()))
+                                    }
+                                    return@withContext PhotoCaptureInfo(ExifInfo(dateTimeText = date), null)
+                                }
+                                val uri = Uri.parse(photo.uri)
+                                val local = photo.source == "local"
+                                val type = PhotoFormatProbe.read(context, photo.uri, photo.sizeBytes, photo.lastModified)
+                                val exif = ExifReader.read(context, uri, type == PhotoFileType.CR3,
+                                    originalMedia = local && canReadMediaLocation()) ?: ExifInfo()
+                                val date = exif.dateTimeText ?: if (local) ExifReader.readMediaCaptureDate(context, uri) else null
+                                PhotoCaptureInfo(exif.copy(dateTimeText = date),
+                                    exif.coordinates?.let { PhotoPlaceIndex.label(context, it) })
+                            }
+                        },
+                        canReadMediaLocation = mediaLocationGranted,
+                        onRequestMediaLocation = {
+                            if (canReadMediaLocation()) {
+                                mediaLocationGranted = true
+                            } else {
+                                mediaLocationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                            }
+                        },
+                        onEnsureDecoded = viewModel::ensureDecoded,
+                        onExport = { requestExport(it, false) },
+                        onExportEmbedded = { requestExport(it, true) },
+                        onShare = { photo ->
+                            viewModel.prepareSharedPhoto(photo)?.let { uri ->
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = photo.videoMimeType ?: "image/jpeg"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    clipData = ClipData.newRawUri(photo.displayName, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                runCatching { context.startActivity(Intent.createChooser(send, if (photo.isVideo) "分享视频" else "分享照片")) }
+                                    .onFailure { Toast.makeText(context, "无法打开系统分享", Toast.LENGTH_SHORT).show() }
+                            }
+                        },
+                        onDelete = { photo ->
+                            if (showsRecentlyDeleted) pendingPurge = recentlyDeleted.items.filter { it.photo.uri == photo.uri }
+                            else pendingDelete = listOf(photo)
+                        },
+                        onQuickDelete = { photo, onRejected ->
+                            confirmDeletion(listOf(photo), showManagementHint = false, onRejected = onRejected)
+                        },
+                        onEnsureToneEngine = viewModel::ensureToneEngine,
+                        onTonePanelDone = viewModel::renderToneFullDisplay,
+                        onPageChanged = { uri ->
+                            if (showsRecentlyDeleted) recentPreviewUri = uri else viewModel.onPagerPageChanged(uri)
+                        },
+                        onPageSettled = { uri -> if (!showsRecentlyDeleted) viewModel.onPagerPageSettled(uri) },
+                        openingPhoto = openingPhoto,
+                        onOpened = { openingPhoto = null },
+                        galleryBounds = { uri ->
+                            galleryPositioning.withLock {
+                                val index = previewPhotos.indexOfFirst { it.uri == uri }
+                                if (index >= 0) gridState.returnPhotoBounds(uri, index, galleryHeaderBottom) else null
+                            }
+                        },
+                        onClose = {
+                            if (showsRecentlyDeleted) recentPreviewUri = null else viewModel.closePager()
+                        },
+                        onRestore = if (showsRecentlyDeleted) ({ photo ->
+                            restoreItems(recentlyDeleted.items.filter { it.photo.uri == photo.uri })
+                        }) else null,
+                    )
+                }
+            }
+            if (editingPhoto != null && editingDecoded != null) PhotoEditorScreen(
                 photo = editingPhoto, decoded = editingDecoded,
-                frame = toneFull?.takeIf { it.first == editingUri }?.second
-                    ?: tonePreview?.takeIf { it.first == editingUri }?.second ?: editingDecoded,
+                frame = toneFull?.takeIf { it.first == editorUri }?.second
+                    ?: tonePreview?.takeIf { it.first == editorUri }?.second ?: editingDecoded,
                 tone = toneParams[editingPhoto.uri] ?: com.dcimgallery.raw.core.tone.ToneParams(),
                 layers = masks[editingPhoto.uri].orEmpty(),
                 geometry = geometry[editingPhoto.uri] ?: com.dcimgallery.raw.core.geometry.PhotoGeometry(),
@@ -197,78 +548,44 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 onTone = { viewModel.setTone(editingPhoto.uri, it) },
                 onMasks = { viewModel.setMasks(editingPhoto.uri, it) },
                 onGeometry = { viewModel.setGeometry(editingPhoto.uri, it) },
-                onFinish = { viewModel.finishEditing(it) },
+                onFinish = { save ->
+                    if (save && Build.VERSION.SDK_INT <= 28 && viewModel.hasVisibleEditDraft() &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                        legacyEditWriteLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    } else viewModel.finishEditing(save)
+                },
                 onEnsureEngine = { viewModel.ensureToneEngine(editingPhoto) },
-                onRenderFull = { viewModel.renderToneFullDisplay(editingPhoto) },
+                origin = editingOrigin?.takeIf { it.uri == editingPhoto.uri },
+                onOpened = { editingOrigin = null },
+                returning = returningFromEditor,
+                returnProgress = { editorReturn.value },
                 canUndo = editHistory.first, canRedo = editHistory.second,
                 onHistory = viewModel::stepEditHistory, onGesture = viewModel::editingGesture,
                 canPaste = canPasteEdits, onCopy = { viewModel.copyEdits(editingPhoto.uri) },
                 onPaste = { viewModel.pasteEdits(editingPhoto.uri) },
                 onReset = viewModel::resetEditorEdits,
-            )
-            !hasAnySource -> PermissionScreen(
-                onGrantLocal = { mediaPermissionLauncher.launch(requiredMediaPermissions()) },
-                onPickDirectory = { treeLauncher.launch(null) },
-            )
-            selected >= 0 && photos.isNotEmpty() -> PhotoPagerScreen(
-                photos = photos,
-                initialIndex = selected,
-                decodedMap = decodedMap,
-                exporting = exporting,
-                deleting = deleting,
-                editBusy = editBusy,
-                onBeginEditing = { viewModel.beginEditing(it) },
-                toneParams = toneParams,
-                tonePreview = tonePreview,
-                toneFull = toneFull,
-                masks = masks,
-                geometry = geometry,
-                canPasteEdits = canPasteEdits,
-                onCopyEdits = viewModel::copyEdits,
-                onPasteEdits = viewModel::pasteEdits,
-                onResetEdits = viewModel::resetEdits,
-                loadExif = { photo ->
-                    withContext(Dispatchers.IO) {
-                        val type = PhotoFormatProbe.read(context, photo.uri, photo.sizeBytes, photo.lastModified)
-                        ExifReader.read(context, Uri.parse(photo.uri), type == PhotoFileType.CR3) ?: ExifInfo()
-                    }
-                },
-                onEnsureDecoded = viewModel::ensureDecoded,
-                onExport = { requestExport(it, false) },
-                onExportEmbedded = { requestExport(it, true) },
-                onDelete = { pendingDelete = listOf(it) },
-                onEnsureToneEngine = viewModel::ensureToneEngine,
-                onTonePanelDone = viewModel::renderToneFullDisplay,
-                onPageChanged = viewModel::onPagerPageChanged,
-                onClose = viewModel::closePager,
-            )
-            else -> GridScreen(
-                items = gridItems,
-                photoCount = photos.size,
-                gridState = gridState,
-                scanning = scanning,
-                onRefresh = viewModel::rescan,
-                onChangeDir = { treeLauncher.launch(null) },
-                onOpen = viewModel::openPhoto,
-                localSource = gallerySource?.let { it == "local" } ?: hasMediaPermission,
-                directoryGranted = treeUri != null, directoryReadable = driveReadable,
-                onLocal = {
-                    if (hasMediaPermission) viewModel.selectGallerySource("local")
-                    else mediaPermissionLauncher.launch(requiredMediaPermissions())
-                },
-                onDirectory = { viewModel.selectGallerySource("external") },
-                selecting = selecting, selectedUris = selectedUris, deleting = deleting,
-                onBeginSelection = viewModel::enterSelection, onToggleSelection = viewModel::toggleSelection,
-                onDragSelection = viewModel::setSelectedPhotos,
-                onSelectAll = viewModel::selectAllPhotos, onCancelSelection = viewModel::cancelSelection,
-                onDeleteSelected = { pendingDelete = photos.filter { it.uri in selectedUris } },
-                mediaManagementGranted = mediaManagementGranted,
-                onManageMedia = if (Build.VERSION.SDK_INT >= 31) ({ showMediaManagement = true }) else null,
+                modifier = Modifier.behindPhotoSheet(editCopyReason != null),
             )
         }
+        editCopyReason?.let { reason ->
+            PhotoActionSheet("无法覆盖原图", onDismiss = viewModel::dismissEditCopyChoice) { colors, close ->
+                Text(reason, color = colors.muted)
+                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PhotoSheetButton("继续编辑", colors.ink, colors.neutral) { close(viewModel::dismissEditCopyChoice) }
+                    PhotoSheetButton("另存 JPEG", StudioColors.OnAccent, StudioColors.Accent) {
+                        close(viewModel::confirmEditCopy)
+                    }
+                }
+            }
+        }
         pendingDelete?.takeIf { it.isNotEmpty() }?.let { requested ->
-            DeleteConfirmationDialog(requested.size, requested.singleOrNull()?.displayName,
+            DeleteConfirmationDialog(requested,
                 onConfirm = { pendingDelete = null; confirmDeletion(requested) }, onDismiss = { pendingDelete = null })
+        }
+        pendingPurge?.takeIf { it.isNotEmpty() }?.let { requested ->
+            DeleteConfirmationDialog(requested.map { it.photo },
+                onConfirm = { pendingPurge = null; viewModel.purgePhotos(requested) },
+                onDismiss = { pendingPurge = null }, permanent = true)
         }
         if (showMediaManagement) MediaManagementDialog(
             onAuthorize = { openMediaManagement() },
@@ -284,9 +601,4 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     }
 }
 
-private fun requiredMediaPermissions(): Array<String> =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
-    } else {
-        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-    }
+private val VideoCaptureDate = DateTimeFormatter.ofPattern("uuuu年M月d日 HH:mm", Locale.CHINA)

@@ -11,17 +11,21 @@ import androidx.compose.ui.unit.dp
 import com.dcimgallery.raw.core.tone.ColorGrade
 import com.dcimgallery.raw.core.tone.ToneParams
 
+internal val TonePanelSidePadding = 16.dp
+// Panel top, tool picker, plot padding and the coordinate/action row.
+internal val ToneCurvePanelChromeHeight = 8.dp + 44.dp + 8.dp + CurvePlotFooterHeight
+
 @Composable
 internal fun TonePanel(photoName: String, section: Int, params: ToneParams,
     onParamsChange: (ToneParams) -> Unit, onGesture: (Boolean) -> Unit,
-    onPick: (EditTool) -> Unit) {
+    onPick: (EditTool) -> Unit, menuActions: EditorMenuActions) {
     var channel by rememberSaveable(photoName) { mutableIntStateOf(0) }
     var grade by rememberSaveable(photoName) { mutableIntStateOf(1) }
     val scroll = rememberScrollState()
     LaunchedEffect(section) { scroll.scrollTo(0) }
     PorcelainPanel {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            EditorToolPicker(ToneTools[section], onPick)
+            EditorToolPicker(ToneTools[section], onPick, menuActions = menuActions)
             Spacer(Modifier.weight(1f))
             when (section) {
                 6 -> EditorColorTabs(channel, { channel = it }, Modifier.widthIn(max = 176.dp)
@@ -39,7 +43,7 @@ internal fun TonePanel(photoName: String, section: Int, params: ToneParams,
             }
         }
         Column(Modifier.weight(1f).then(if (section == 6) Modifier else Modifier.verticalScroll(scroll))
-            .padding(horizontal = 16.dp, vertical = 4.dp)) {
+            .padding(horizontal = TonePanelSidePadding, vertical = 4.dp)) {
             ToneRows(section, params, onParamsChange, photoName, onGesture, channel, grade)
         }
     }

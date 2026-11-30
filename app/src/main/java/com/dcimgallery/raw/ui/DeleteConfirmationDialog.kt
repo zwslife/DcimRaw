@@ -1,62 +1,47 @@
 package com.dcimgallery.raw.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-
-internal val DeleteRed = Color(0xFFB4232B)
+import com.dcimgallery.raw.data.db.PhotoEntity
+import com.dcimgallery.raw.data.db.isVideo
 
 @Composable
-internal fun DeleteConfirmationDialog(count: Int, name: String?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    StudioBottomSheet(onDismiss) {
-        StudioIcon(StudioSymbol.Trash2, Modifier.size(30.dp), tint = DeleteRed)
-        Text(if (count == 1) "删除这张照片？" else "删除 $count 张照片？",
-            Modifier.padding(top = 16.dp), color = StudioColors.Ink, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-        if (count == 1 && name != null) Text(name, Modifier.padding(top = 10.dp),
-            color = StudioColors.Muted, fontSize = 13.sp, maxLines = 2)
-        Text("将删除设备上的原片，删除后无法在若图中恢复。系统可能还会请求删除授权。",
-            Modifier.padding(top = 12.dp, bottom = 22.dp), color = StudioColors.Muted, fontSize = 14.sp)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp))
-                .background(StudioColors.Canvas).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
-                Text("取消", color = StudioColors.Ink, fontSize = 14.sp)
-            }
-            Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp))
-                .background(DeleteRed).clickable(onClick = onConfirm), contentAlignment = Alignment.Center) {
-                Text("确认删除", color = Color.White, fontSize = 14.sp)
-            }
+internal fun DeleteConfirmationDialog(
+    items: List<PhotoEntity>, onConfirm: () -> Unit, onDismiss: () -> Unit, permanent: Boolean = false,
+) {
+    val count = items.size
+    val action = if (permanent) "彻底删除" else "删除"
+    val title = when {
+        items.all { it.isVideo } -> if (count == 1) "${action}这段视频？" else "$action $count 段视频？"
+        items.any { it.isVideo } -> "$action $count 项照片和视频？"
+        count == 1 -> "${action}这张原片？"
+        else -> "$action $count 张原片？"
+    }
+    PhotoActionSheet(title, onDismiss) { colors, close ->
+        Text(if (permanent) "删除后无法恢复。" else "可在「最近删除」中恢复。",
+            color = colors.muted, modifier = Modifier.padding(bottom = 12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PhotoSheetButton(if (permanent) "彻底删除" else "确认删除", colors.danger, colors.dangerFill) { close(onConfirm) }
+            PhotoSheetButton("取消", colors.ink, colors.neutral) { close(onDismiss) }
         }
     }
 }
 
 @Composable
 internal fun MediaManagementDialog(onAuthorize: () -> Unit, onSkip: () -> Unit, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color.White).padding(24.dp)) {
-            Text("免去重复系统授权", color = StudioColors.Ink, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-            Text("在接下来的系统设置中，允许若图管理媒体。授权后，删除系统相册照片无需每次再确认系统弹窗，若图内的删除二次确认仍会保留。\n\n此权限仅用于您主动确认的删除操作，可随时在系统设置中撤销。也可暂不授权，继续逐次确认。",
-                Modifier.padding(top = 14.dp, bottom = 22.dp), color = StudioColors.Muted, fontSize = 14.sp)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp))
-                    .background(StudioColors.Canvas).clickable(onClick = onSkip), contentAlignment = Alignment.Center) {
-                    Text("暂不授权", color = StudioColors.Ink, fontSize = 14.sp)
-                }
-                Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp))
-                    .background(StudioColors.Accent).clickable(onClick = onAuthorize), contentAlignment = Alignment.Center) {
-                    Text("前往授权", color = Color.White, fontSize = 14.sp)
-                }
-            }
+    PhotoActionSheet("免去重复系统授权", onDismiss) { colors, close ->
+        Text("在接下来的系统设置中，允许若图管理媒体。授权后，删除系统相册的照片或视频无需逐次进行系统确认。使用删除按钮时仍会显示若图的确认弹窗。\n\n此权限用于您主动发起的删除操作，可随时在系统设置中撤销。也可暂不授权，继续逐次确认。",
+            Modifier.padding(bottom = 16.dp), color = colors.muted, fontSize = 14.sp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PhotoSheetButton("暂不授权", colors.ink, colors.neutral) { close(onSkip) }
+            PhotoSheetButton("前往授权", StudioColors.OnAccent, StudioColors.Accent) { close(onAuthorize) }
         }
     }
 }
