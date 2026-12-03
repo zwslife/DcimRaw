@@ -82,8 +82,11 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val context = LocalContext.current
     var pendingDelete by remember { mutableStateOf<List<PhotoEntity>?>(null) }
     var pendingPurge by remember { mutableStateOf<List<TrashedPhoto>?>(null) }
+    var showSaveOptions by rememberSaveable { mutableStateOf(false) }
+    var legacySaveCopy by rememberSaveable { mutableStateOf(false) }
     var deleteAwaitingPermission by remember { mutableStateOf<List<PhotoEntity>?>(null) }
     var rejectPendingDeletion by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var animatePendingDeletion by remember { mutableStateOf<(suspend (String?, Boolean) -> Unit)?>(null) }
     val deletionPreferences = remember(context) { context.getSharedPreferences("photo-deletion", Context.MODE_PRIVATE) }
     var showMediaManagement by remember { mutableStateOf(false) }
     var deleteAfterManagement by remember { mutableStateOf<List<PhotoEntity>?>(null) }
@@ -112,7 +115,9 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val deletePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val requested = deleteAwaitingPermission; deleteAwaitingPermission = null
         val onRejected = rejectPendingDeletion; rejectPendingDeletion = null
-        if (granted && requested != null) viewModel.deletePhotos(requested, onRejected)
+        val onQuickRemoval = animatePendingDeletion; animatePendingDeletion = null
+        if (granted && requested != null) viewModel.deletePhotos(requested, onRejected,
+            onQuickRemoval?.let { animate -> { target, _ -> animate(target, true) } })
         else {
             onRejected?.invoke()
             Toast.makeText(context, "未获得照片删除权限，照片未删除", Toast.LENGTH_SHORT).show()
@@ -147,8 +152,16 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         }
     }
     val legacyEditWriteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) viewModel.finishEditing(true)
+        if (granted) viewModel.finishEditing(true, saveCopy = legacySaveCopy)
         else Toast.makeText(context, "未获得存储写入权限，编辑尚未保存", Toast.LENGTH_SHORT).show()
+    }
+    fun saveEditorPhoto(saveCopy: Boolean) {
+        showSaveOptions = false
+        if (Build.VERSION.SDK_INT <= 28 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            legacySaveCopy = saveCopy
+            legacyEditWriteLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else viewModel.finishEditing(true, saveCopy = saveCopy)
     }
     val authorization by viewModel.deleteAuthorization.collectAsState()
     LaunchedEffect(authorization?.id) {
@@ -162,17 +175,19 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         requested: List<PhotoEntity>,
         showManagementHint: Boolean = true,
         onRejected: (() -> Unit)? = null,
+        onQuickRemoval: (suspend (String?, Boolean) -> Unit)? = null,
     ) {
         if (Build.VERSION.SDK_INT <= 28 && requested.any { it.source == "local" } &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             deleteAwaitingPermission = requested
             rejectPendingDeletion = onRejected
+            animatePendingDeletion = onQuickRemoval
             deletePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else if (showManagementHint && Build.VERSION.SDK_INT >= 31 && requested.any { it.source == "local" } &&
             !canManageMedia() && !deletionPreferences.getBoolean("management-explained", false)) {
             deleteAfterManagement = requested
             showMediaManagement = true
-        } else viewModel.deletePhotos(requested, onRejected)
+        } else viewModel.deletePhotos(requested, onRejected, onQuickRemoval)
     }
     var pendingExport by remember { mutableStateOf<Pair<PhotoEntity, Boolean>?>(null) }
     val exportPermissionLauncher = rememberLauncherForActivityResult(
@@ -221,7 +236,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val favoriteUris by viewModel.favoriteUris.collectAsState()
     val editHistory by viewModel.editHistory.collectAsState()
     val scanning by viewModel.scanning.collectAsState()
-    val driveReadable by viewModel.driveReadable.collectAsState()
+    val directoryError by viewModel.directoryError.collectAsState()
     val selected by viewModel.selectedIndex.collectAsState()
     val deletionLanding by viewModel.previewDeletionLanding.collectAsState()
     val decodedMap by viewModel.decodedMap.collectAsState()
@@ -319,8 +334,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         }
     }
 
-    LaunchedEffect(treeUri) {
-        if (treeUri != null) viewModel.refreshDriveState()
+    LaunchedEffect(editingUri) {
+        if (editingUri == null) showSaveOptions = false
     }
 
     // 一次性提示（导出结果等）
@@ -395,7 +410,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                             FloatingToolbar(Modifier.width(44.dp), fill = galleryControlFill(dark),
                                 horizontalInset = 1.dp, verticalInset = GalleryTopControlInset) {
                                 GallerySourceMenu(localSource, treeUri != null, chooseLocal, chooseDirectory,
-                                    pickDirectory, manageMediaAccess, openPrivacy, mediaManagementGranted,
+                                    pickDirectory, viewModel::rescan, viewModel::forgetDirectory,
+                                    manageMediaAccess, openPrivacy, mediaManagementGranted,
                                     manageDeletion, dark, galleryControlInk(dark), enabled = !deleting)
                             }
                         }
@@ -411,7 +427,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                                 if (showsRecentlyDeleted) recentPreviewUri = uri else viewModel.openPhoto(uri)
                             },
                             localSource = localSource,
-                            directoryGranted = treeUri != null, directoryReadable = driveReadable,
+                            directoryGranted = treeUri != null, directoryError = directoryError,
+                            onRetryDirectory = viewModel::rescan, onForgetDirectory = viewModel::forgetDirectory,
                             onLocal = chooseLocal,
                             onDirectory = chooseDirectory,
                             onMediaAccess = manageMediaAccess,
@@ -453,7 +470,6 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                         editorReturnProgress = { editorReturn.value },
                         favoriteUris = favoriteUris,
                         onToggleFavorite = { viewModel.updateFavorite(it) },
-                        onQuickFavorite = { viewModel.updateFavorite(it, addOnly = true) },
                         onBeginEditing = { uri, origin ->
                             viewModel.beginEditing(uri)?.also { editingOrigin = origin }
                         },
@@ -511,8 +527,11 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                             if (showsRecentlyDeleted) pendingPurge = recentlyDeleted.items.filter { it.photo.uri == photo.uri }
                             else pendingDelete = listOf(photo)
                         },
-                        onQuickDelete = { photo, onRejected ->
-                            confirmDeletion(listOf(photo), showManagementHint = false, onRejected = onRejected)
+                        onQuickDelete = { photo, onVerified, onRejected ->
+                            confirmDeletion(listOf(photo), showManagementHint = false,
+                                onRejected = onRejected, onQuickRemoval = { target, systemConsent ->
+                                    onVerified(target, systemConsent && !canManageMedia())
+                                })
                         },
                         onEnsureToneEngine = viewModel::ensureToneEngine,
                         onTonePanelDone = viewModel::renderToneFullDisplay,
@@ -549,10 +568,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 onMasks = { viewModel.setMasks(editingPhoto.uri, it) },
                 onGeometry = { viewModel.setGeometry(editingPhoto.uri, it) },
                 onFinish = { save ->
-                    if (save && Build.VERSION.SDK_INT <= 28 && viewModel.hasVisibleEditDraft() &&
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                        legacyEditWriteLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                    } else viewModel.finishEditing(save)
+                    if (save && viewModel.hasVisibleEditDraft()) showSaveOptions = true
+                    else viewModel.finishEditing(save)
                 },
                 onEnsureEngine = { viewModel.ensureToneEngine(editingPhoto) },
                 origin = editingOrigin?.takeIf { it.uri == editingPhoto.uri },
@@ -564,8 +581,17 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 canPaste = canPasteEdits, onCopy = { viewModel.copyEdits(editingPhoto.uri) },
                 onPaste = { viewModel.pasteEdits(editingPhoto.uri) },
                 onReset = viewModel::resetEditorEdits,
-                modifier = Modifier.behindPhotoSheet(editCopyReason != null),
+                modifier = Modifier.behindPhotoSheet(editCopyReason != null || showSaveOptions),
             )
+        }
+        if (showSaveOptions && editingUri != null) {
+            PhotoActionSheet("保存编辑", onDismiss = { showSaveOptions = false }) { colors, close ->
+                Text("覆盖会写回原文件。格式不支持覆盖时，将另存为 JPEG。", color = colors.muted)
+                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PhotoSheetButton("覆盖原图", colors.ink, colors.neutral) { close { saveEditorPhoto(false) } }
+                    PhotoSheetButton("另存 JPEG", StudioColors.OnAccent, StudioColors.Accent) { close { saveEditorPhoto(true) } }
+                }
+            }
         }
         editCopyReason?.let { reason ->
             PhotoActionSheet("无法覆盖原图", onDismiss = viewModel::dismissEditCopyChoice) { colors, close ->

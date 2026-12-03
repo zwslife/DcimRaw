@@ -54,42 +54,30 @@ class PhotoRepository(private val app: GalleryApp) {
         }
     }
 
-    /**
-     * 分批增量更新；仅在两个来源均成功遍历后清理消失的记录。
-     * @param treeUri 外接盘目录（null 表示未授权）
-     * @param includeLocal 是否包含本机相册
-     */
-    suspend fun rescan(
-        treeUri: Uri?,
-        includeLocal: Boolean,
-        onProgress: (found: Int) -> Unit = {},
-    ): Int = withContext(Dispatchers.IO) {
-        indexing.withLock {
-        updateIndex(dao.getAll(), PhotoEntity::uri, dao::upsertAll, prune = { missing ->
-            app.db.withTransaction {
-                missing.chunked(400).forEach { dao.deleteByUris(it) }
-                app.db.photoFormatDao().deleteOrphans()
-            }
-        }, onProgress = onProgress) { publish ->
-            if (includeLocal) localScanner.scan(publish)
-            if (treeUri != null) externalScanner.scan(treeUri) { batch ->
+    suspend fun syncDirectory(treeUri: Uri, onProgress: (Int) -> Unit = {}): Int =
+        syncSource("external", onProgress) { publish ->
+            externalScanner.scan(treeUri) { batch ->
                 publish(batch.map { PhotoEntity(it.uri.toString(), it.name, it.size,
                     it.lastModified, it.lastModified, it.folder.substringAfterLast('/'), "external",
                     videoMimeType = it.videoMimeType, folderPath = it.folder, parentDocumentUri = it.parentDocumentUri) })
             }
         }
-        }
-    }
 
-    /** A MediaStore event must reconcile local rows even when an OTG volume is unavailable. */
-    suspend fun syncLocal(): Int = withContext(Dispatchers.IO) {
+    suspend fun syncLocal(onProgress: (Int) -> Unit = {}): Int =
+        syncSource("local", onProgress) { publish -> localScanner.scan(publish) }
+
+    private suspend fun syncSource(
+        source: String,
+        onProgress: (found: Int) -> Unit = {},
+        scan: suspend (suspend (List<PhotoEntity>) -> Unit) -> Unit,
+    ): Int = withContext(Dispatchers.IO) {
         indexing.withLock {
-            updateIndex(dao.getBySource("local"), PhotoEntity::uri, dao::upsertAll, prune = { missing ->
+            updateIndex(dao.getBySource(source), PhotoEntity::uri, dao::upsertAll, prune = { missing ->
                 app.db.withTransaction {
                     missing.chunked(400).forEach { dao.deleteByUris(it) }
                     app.db.photoFormatDao().deleteOrphans()
                 }
-            }, onProgress = {}) { publish -> localScanner.scan(publish) }
+            }, onProgress = onProgress, scan = scan)
         }
     }
 

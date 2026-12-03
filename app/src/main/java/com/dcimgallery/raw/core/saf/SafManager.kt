@@ -29,7 +29,7 @@ object SafManager {
         prefs(context).getString(KEY_TREE_URI, null)?.let(Uri::parse)
 
     fun persist(context: Context, uri: Uri) {
-        val flags = try {
+        try {
             context.contentResolver.takePersistableUriPermission(
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
@@ -46,10 +46,13 @@ object SafManager {
     fun clear(context: Context) {
         persistedUri(context)?.let { uri ->
             try {
-                context.contentResolver.releasePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
+                val resolver = context.contentResolver
+                val grant = resolver.persistedUriPermissions.firstOrNull { it.uri == uri }
+                if (grant != null) {
+                    val read = if (grant.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0
+                    val write = if (grant.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
+                    if (read or write != 0) resolver.releasePersistableUriPermission(uri, read or write)
+                }
             } catch (_: Exception) {
             }
         }

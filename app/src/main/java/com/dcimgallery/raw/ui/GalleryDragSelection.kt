@@ -4,7 +4,6 @@ import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -170,8 +169,8 @@ internal fun Modifier.galleryDragSelection(
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val anchor = hit(down.position) ?: return@awaitEachGesture
                 val startedFromBrowse = !selectionMode
-                val ready = if (startedFromBrowse) awaitLongPressOrCancellation(down.id)
-                    else awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                // A swipe scrolls even in selection mode. Holding a tile reserves a range drag.
+                val ready = awaitLongPressOrCancellation(down.id)
                 if (ready == null) return@awaitEachGesture
 
                 selection.start(anchor, latestSelected)

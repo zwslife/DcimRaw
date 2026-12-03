@@ -88,6 +88,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -123,14 +124,15 @@ import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 
 internal data class PhotoCaptureInfo(val exif: ExifInfo, val place: String?)
 
@@ -163,7 +165,6 @@ internal fun PhotoPagerScreen(
     editorReturnProgress: () -> Float,
     favoriteUris: Set<String>,
     onToggleFavorite: (String) -> Unit,
-    onQuickFavorite: (String) -> Unit,
     onBeginEditing: (String, PhotoEditOrigin?) -> Job?,
     toneParams: Map<String, ToneParams>,
     tonePreview: Pair<String, Bitmap>?,
@@ -182,7 +183,7 @@ internal fun PhotoPagerScreen(
     onExportEmbedded: (PhotoEntity) -> Unit,
     onShare: suspend (PhotoEntity) -> Unit,
     onDelete: (PhotoEntity) -> Unit,
-    onQuickDelete: (PhotoEntity, onRejected: () -> Unit) -> Unit,
+    onQuickDelete: (PhotoEntity, onVerified: suspend (String?, Boolean) -> Unit, onRejected: () -> Unit) -> Unit,
     onEnsureToneEngine: (PhotoEntity) -> Unit,
     onTonePanelDone: (PhotoEntity) -> Unit,
     onPageChanged: (String?) -> Unit,
@@ -233,6 +234,12 @@ internal fun PhotoPagerScreen(
     val quickAmount by animateFloatAsState(if (quickDeleteMode) 1f else 0f, tween(200, easing = PhotoTransition),
         label = "快删预览缩放")
     val context = LocalContext.current
+    val window = LocalWindowInfo.current
+    suspend fun awaitConsentDismissal() {
+        withTimeoutOrNull(450) { snapshotFlow { window.isWindowFocused }.first { it } }
+        // The platform can deliver its result before the consent window has finished fading out.
+        delay(200)
+    }
     val dark = LocalDarkAppearance.current
     val colors = remember(dark) { PhotoSheetColors(dark) }
     val canvas = if (dark) Color(0xFF1B1C20) else Color(0xFFF8F8FA)
@@ -279,7 +286,7 @@ internal fun PhotoPagerScreen(
     val origin = openingPhoto?.takeIf { it.uri == pagePhoto?.uri }
     val opening = origin != null
     val videoVisible = videoPlayback != null && !showingFilmstripPreview && !opening && !returning && !quickDeleteMode && !landingMoving
-    val backdrop = rememberGalleryGlassBackdrop(videoPlayback?.requested != true)
+    val backdrop = rememberGalleryGlassBackdrop(!quickDeleteMode && videoPlayback?.requested != true)
     val pauseVideo = !videoVisible || videoDragging || pagerState.isScrollInProgress || showInfo || showMore || deleting
     LaunchedEffect(videoPlayback, pauseVideo) {
         if (pauseVideo) videoPlayback?.pause()
@@ -414,9 +421,9 @@ internal fun PhotoPagerScreen(
         } else landingProgress.snapTo(1f)
         animatedRemoval = landing.removedUri
     }
-    LaunchedEffect(landing, landingMoving) {
-        if (landing != null && !landingMoving && quickRemoval?.first == landing.removedUri) {
-            quickMotion?.join()
+    LaunchedEffect(photos, quickRemoval?.first) {
+        val removedUri = quickRemoval?.first ?: return@LaunchedEffect
+        if (photos.none { it.uri == removedUri }) {
             quickDrag = 0f
             quickRemoval = null
         }
@@ -632,6 +639,8 @@ internal fun PhotoPagerScreen(
                                 .placeholderMemoryCacheKey(seed.cacheKey)
                                 .build()
                         }
+                        var previewAttempt by remember(previewRequest) { mutableIntStateOf(0) }
+                        var previewError by remember(previewRequest, previewAttempt) { mutableStateOf<String?>(null) }
                         DisposableEffect(photo.uri) {
                             onDispose { fallbackBitmaps.remove(photo.uri) }
                         }
@@ -687,19 +696,31 @@ internal fun PhotoPagerScreen(
                                 val removal = photo.uri to PhotoBoundsMotion(frame.bitmap, frame.geometry, from, from)
                                 quickRemoval = removal
                                 quickMotion?.cancel()
-                                val end = minOf(quickDrag, -from.bottom)
-                                // Cap the release velocity so the critically damped slide cannot overshoot.
-                                val initialVelocity = velocity.coerceIn((end - quickDrag) * sqrt(QuickDismissStiffness), 0f)
-                                quickMotion = scope.launch {
-                                    animate(quickDrag, end, initialVelocity,
-                                        spring(dampingRatio = 1f, stiffness = QuickDismissStiffness, visibilityThreshold = .75f)) { value, _ ->
-                                        quickDrag = value
+                                val parked = -from.bottom + minOf(quickActionDistance, from.height / 3f)
+                                quickDrag = quickDrag.coerceAtLeast(parked)
+                                onQuickDelete(photo, { targetUri, systemConsent ->
+                                    // Keep the existing pager and its already visible neighbor through the move.
+                                    val motion = scope.async {
+                                        if (systemConsent) awaitConsentDismissal()
+                                        val next = photos.indexOfFirst { it.uri == targetUri }
+                                        val end = -from.bottom
+                                        val initialVelocity = velocity.coerceIn((end - quickDrag) * sqrt(QuickDismissStiffness), 0f)
+                                        val exit = launch {
+                                            animate(quickDrag, end, initialVelocity,
+                                                spring(dampingRatio = 1f, stiffness = QuickDismissStiffness, visibilityThreshold = .75f)) { value, _ ->
+                                                quickDrag = value
+                                            }
+                                        }
+                                        if (next >= 0) pagerState.animateScrollToPage(next, animationSpec = tween(245, easing = PhotoTransition))
+                                        exit.join()
+                                        withFrameNanos { }
                                     }
-                                }
-                                onQuickDelete(photo) {
+                                    try { motion.await() } finally { motion.cancel() }
+                                }) {
                                     if (quickRemoval === removal) {
                                         quickMotion?.cancel()
                                         quickMotion = scope.launch {
+                                            awaitConsentDismissal()
                                             animate(quickDrag, 0f, animationSpec = tween(220, easing = PhotoTransition)) { value, _ ->
                                                 quickDrag = value
                                             }
@@ -710,8 +731,18 @@ internal fun PhotoPagerScreen(
                                 true
                             }
                         }
+                        val quickDragLimit by rememberUpdatedState {
+                            val frame = viewerFrame(photo)
+                            val viewport = gestureState.viewSize
+                            if (frame == null || viewport.width <= 0 || viewport.height <= 0) Float.NEGATIVE_INFINITY
+                            else {
+                                val bounds = photoFitBounds(frame.bitmap, frame.geometry, viewport)
+                                val height = bounds.height * (1f - .1f * quickAmount)
+                                -bounds.center.y - height / 2f + minOf(quickActionDistance, height / 3f)
+                            }
+                        }
                         val favoriteBySwipe by rememberUpdatedState {
-                            if (quickDeleteEnabled && !pagerState.isScrollInProgress) onQuickFavorite(photo.uri)
+                            if (quickDeleteEnabled && !pagerState.isScrollInProgress) onToggleFavorite(photo.uri)
                         }
                         val tapQuickPhoto by rememberUpdatedState { point: Offset ->
                             if (quickGestures && hitsQuickPhoto(point)) {
@@ -741,6 +772,7 @@ internal fun PhotoPagerScreen(
                                         var startedOnPhoto = false
                                         var downward: Boolean? = null
                                         var dragStart = 0f
+                                        var dragLimit = Float.NEGATIVE_INFINITY
                                         var dragDistance = 0f
                                         val velocity = VelocityTracker()
                                         detectVerticalDragGestures(
@@ -748,6 +780,7 @@ internal fun PhotoPagerScreen(
                                                 velocity.resetTracking()
                                                 downward = null
                                                 dragStart = quickDrag
+                                                dragLimit = quickDragLimit()
                                                 dragDistance = 0f
                                                 startedOnPhoto = hitsQuickPhoto(point)
                                                 if (startedOnPhoto) quickMotion?.cancel()
@@ -765,7 +798,7 @@ internal fun PhotoPagerScreen(
                                                 if (downward == null && amount != 0f) downward = amount > 0f
                                                 val distance = dragDistance + amount
                                                 dragDistance = if (downward == true) distance.coerceAtLeast(0f) else distance.coerceAtMost(0f)
-                                                quickDrag = dragStart + dragDistance
+                                                quickDrag = (dragStart + dragDistance).coerceAtLeast(dragLimit)
                                             }
                                         }
                                     }
@@ -831,16 +864,40 @@ internal fun PhotoPagerScreen(
                                         PhotoGeometryViewport(frame.bitmap, PhotoGeometry(),
                                             null, Modifier.fillMaxSize(), alignment = previewAlignment)
                                     }
-                                    if (!opening || photo.isVideo) AsyncImage(
-                                        model = previewRequest,
-                                        onSuccess = { state ->
-                                            (state.result.drawable as? BitmapDrawable)?.bitmap?.let { fallbackBitmaps[photo.uri] = it }
-                                        },
-                                        contentDescription = photo.displayName,
-                                        contentScale = ContentScale.Fit,
-                                        alignment = previewAlignment,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                    if (!opening || photo.isVideo) key(previewAttempt) {
+                                        AsyncImage(
+                                            model = previewRequest,
+                                            onSuccess = { state ->
+                                                previewError = null
+                                                (state.result.drawable as? BitmapDrawable)?.bitmap?.let { fallbackBitmaps[photo.uri] = it }
+                                            },
+                                            onError = { state ->
+                                                previewError = when (state.result.throwable) {
+                                                    is SecurityException -> "照片访问权限已失效，请检查照片来源授权。"
+                                                    is java.io.FileNotFoundException -> "找不到原文件，请确认文件或授权目录仍可访问。"
+                                                    else -> "照片可能已损坏或暂时无法读取。"
+                                                }
+                                            },
+                                            contentDescription = photo.displayName,
+                                            contentScale = ContentScale.Fit,
+                                            alignment = previewAlignment,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    if (isCurrent && !photo.isVideo && previewError != null && stripFrame?.uri != photo.uri &&
+                                        !opening && !returning && !pagerState.isScrollInProgress) {
+                                        Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Text("无法预览照片", color = colors.ink, fontWeight = FontWeight.SemiBold)
+                                            Text(previewError.orEmpty(), color = colors.muted, fontSize = 14.sp,
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                            StudioPillButton("重试", {
+                                                previewAttempt++
+                                                onEnsureDecoded(photo)
+                                            }, icon = StudioSymbol.RefreshCw)
+                                        }
+                                    }
                                 }
                             }
                             if (playback != null && !videoDragging) {
@@ -1073,7 +1130,11 @@ internal fun PhotoPagerScreen(
                     StudioPillButton("完成", ::leaveQuickDelete, enabled = !deleting && !landingMoving && !quickRemoving)
                 }
                 Text(
-                    if (deleting || quickRemoving) "正在删除…" else "上滑删除 · 下滑收藏",
+                    when {
+                        deleting || quickRemoving -> "正在删除…"
+                        current?.uri in favoriteUris -> "上滑删除 · 下滑取消收藏"
+                        else -> "上滑删除 · 下滑收藏"
+                    },
                     Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars)
                         .padding(bottom = 20.dp).galleryGlass(capsule, backdrop)
                         .padding(horizontal = 14.dp, vertical = 9.dp),

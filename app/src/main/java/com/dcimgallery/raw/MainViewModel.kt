@@ -64,6 +64,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class DeleteAuthorization(val id: Long, val sender: IntentSender, val launched: Boolean = false)
 internal data class PreviewDeletionLanding(val removedUri: String, val targetUri: String, val fromEnd: Boolean)
@@ -92,11 +95,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val gallerySource: StateFlow<String?> = _gallerySource
 
     fun selectGallerySource(source: String) {
-        if (_gallerySource.value == source) return
+        if (_gallerySource.value == source || _deleting.value) return
         closePager()
         cancelSelection()
         _galleryContent.value = GalleryContent()
         _gallerySource.value = source
+        rescan()
     }
 
     private val _selecting = MutableStateFlow(false)
@@ -281,11 +285,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _treeUri = MutableStateFlow(SafManager.persistedUri(app))
     val treeUri: StateFlow<Uri?> = _treeUri
 
-    /** 外接盘当前是否可读 */
-    private val _driveReadable = MutableStateFlow(false)
-    val driveReadable: StateFlow<Boolean> = _driveReadable
-
-    /** 本机相册（MediaStore）读取权限 */
+    private val _directoryError = MutableStateFlow<String?>(null)
+    val directoryError = _directoryError.asStateFlow()
+    private val usesLocalSource get() = _gallerySource.value?.let { it == "local" } ?: mediaAccess.value.any
 
     /** 全屏查看的照片下标，-1 表示未打开 */
     val selectedIndex = MutableStateFlow(-1)
@@ -404,9 +406,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         finishEditing(save = true, saveCopy = true)
     }
 
-    fun finishEditing(save: Boolean): Job? = finishEditing(save, saveCopy = false)
-
-    private fun finishEditing(save: Boolean, saveCopy: Boolean): Job? {
+    fun finishEditing(save: Boolean, saveCopy: Boolean = false): Job? {
         val (uri, baseline) = editBaseline ?: return null
         if (_editBusy.value || _editCopyReason.value != null) return null
         _editBusy.value = true
@@ -415,7 +415,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (save) {
                     val photo = visiblePhotos.firstOrNull { it.uri == uri } ?: error("找不到原图")
                     if (!commitEditorPhoto(photo, editSnapshot(uri), baseline, saveCopy)) return@launch
-                } else {
+                }
+                if (!save || saveCopy) {
                     toneMutex.withLock {
                         _toneParams.update { it + (uri to baseline.tone) }
                         _masks.update { it + (uri to baseline.masks) }
@@ -451,8 +452,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 return true
             }
 
-            val result = if (saveCopy) PhotoOverwriteResult.CopyRequired()
-                else rawRepository.overwritePhoto(photo, snapshot, ::authorizeEditWrite)
+            if (saveCopy) {
+                withContext(Dispatchers.IO + NonCancellable) { rawRepository.saveEditedCopy(photo, snapshot) }
+                toast.value = "修图版已另存到系统相册"
+                requestLocalSync()
+                return true
+            }
+            val result = rawRepository.overwritePhoto(photo, snapshot, ::authorizeEditWrite)
             if (result is PhotoOverwriteResult.NeedsChoice) {
                 _editCopyReason.value = result.reason
                 return false
@@ -633,7 +639,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         checkMediaPermission()
         viewModelScope.launch { observeGalleryContent() }
-        refreshDriveState()
         registerMediaObserver()
         observeExternal()
         rescan()
@@ -645,7 +650,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_deleting.value) return
         refreshRecentlyDeleted()
         requestLocalSync()
-        if (_treeUri.value != null) rescan()
+        if (!usesLocalSource) requestExternalSync()
     }
 
     private fun requestLocalSync() {
@@ -675,12 +680,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun requestExternalSync() {
-        if (_treeUri.value == null) return
+        if (_treeUri.value == null || usesLocalSource) return
         externalSyncJob?.cancel()
         externalSyncJob = viewModelScope.launch {
             delay(500)
             scanJob?.join()
-            if (!_deleting.value) rescan()
+            if (!_deleting.value && !usesLocalSource) rescan()
         }
     }
 
@@ -726,27 +731,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onTreeGranted(uri: Uri) {
-        SafManager.persist(getApplication(), uri)
-        selectGallerySource("external")
+        if (_deleting.value) return
+        try {
+            SafManager.persist(getApplication(), uri)
+        } catch (_: SecurityException) {
+            toast.value = "无法获得目录授权，请重新选择目录。"
+            return
+        }
         _treeUri.value = uri
+        _directoryError.value = null
         observeExternal()
-        refreshDriveState()
+        selectGallerySource("external")
         rescan()
     }
 
-    fun refreshDriveState() {
-        val uri = _treeUri.value
-        viewModelScope.launch {
-            val readable = withContext(Dispatchers.IO) { uri != null && SafManager.isReadable(getApplication(), uri) }
-            if (_treeUri.value == uri) _driveReadable.value = readable
-        }
+    fun forgetDirectory() {
+        if (_deleting.value) return
+        SafManager.clear(getApplication())
+        _treeUri.value = null
+        _directoryError.value = null
+        observeExternal()
+        selectGallerySource("local")
     }
 
     fun rescan() {
         if (_deleting.value) return
-        val tree = _treeUri.value
-        val includeLocal = mediaAccess.value.any
-        if (tree == null && !includeLocal) return
+        val local = usesLocalSource
+        val tree = _treeUri.value.takeUnless { local }
+        val includeLocal = local && mediaAccess.value.any
+        if (tree == null && !includeLocal) {
+            ++scanGeneration
+            scanJob?.cancel()
+            _scanning.value = false
+            return
+        }
         val source = tree to includeLocal
         if (_scanning.value && scanSource == source) return
         val previousScan = scanJob
@@ -758,13 +776,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _scanFound.value = 0
             try {
                 previousScan?.join()
-                repository.rescan(tree, includeLocal) { found ->
+                val onProgress = { found: Int ->
                     if (scanGeneration == generation) _scanFound.value = found
+                }
+                if (tree == null) repository.syncLocal(onProgress)
+                else {
+                    repository.syncDirectory(tree, onProgress)
+                    if (scanGeneration == generation) _directoryError.value = null
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (scanGeneration == generation) toast.value = "照片刷新未完成，已保留现有列表：${error.message.orEmpty()}"
+                if (scanGeneration != generation) return@launch
+                if (tree == null) toast.value = "本机图库刷新未完成，已保留现有列表。"
+                else {
+                    val authorized = withContext(Dispatchers.IO) {
+                        galleryApp.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }
+                    }
+                    if (scanGeneration == generation) _directoryError.value =
+                        if (!authorized || error is SecurityException) "目录授权已失效，请重新授权。"
+                        else "授权目录暂不可读取，请确认存储设备已连接。"
+                }
             } finally {
                 if (scanGeneration == generation) _scanning.value = false
             }
@@ -1032,7 +1064,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Called after confirmation or an intentional swipe in the preview's quick-delete mode. */
-    fun deletePhotos(requested: List<PhotoEntity>, onRejected: (() -> Unit)? = null) {
+    fun deletePhotos(
+        requested: List<PhotoEntity>,
+        onRejected: (() -> Unit)? = null,
+        onQuickRemoval: (suspend (String?, Boolean) -> Unit)? = null,
+    ) {
         if (_deleting.value || requested.isEmpty()) {
             onRejected?.invoke()
             return
@@ -1045,20 +1081,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshRecentlyDeleted()
         viewModelScope.launch {
             var removed = false
+            var requestedSystemConsent = false
             try {
                 scanJob?.cancelAndJoin()
                 mediaSyncJob?.cancelAndJoin()
                 externalSyncJob?.cancelAndJoin()
                 _scanning.value = false
-                val report = PhotoDeletion(getApplication()).delete(targets, ::authorizeDeletion) { deleted ->
+                val report = PhotoDeletion(getApplication()).delete(targets, { sender ->
+                    requestedSystemConsent = true
+                    authorizeDeletion(sender)
+                }) { deleted ->
                     var closePreview = false
                     // Select the replacement before Room publishes the removal, so the viewer
                     // never briefly lands on the other side or closes on a missing current URI.
                     if (viewed != null && viewed in deleted && currentPhotoUri == viewed) {
                         val target = nextPreviewAfterDeletion(previewOrder, viewed, deleted, forward)
+                        if (onQuickRemoval != null) {
+                            try {
+                                withTimeoutOrNull(1_250) { onQuickRemoval(target, requestedSystemConsent) }
+                            } catch (_: CancellationException) {
+                                currentCoroutineContext().ensureActive()
+                            } catch (_: Exception) {
+                                // A preview failure must not interrupt indexing a confirmed removal.
+                            }
+                        }
                         updatePreviewPhoto(target)
                         settledPhotoUri = target
-                        _previewDeletionLanding.value = target?.let {
+                        _previewDeletionLanding.value = target?.takeIf { onQuickRemoval == null }?.let {
                             PreviewDeletionLanding(viewed, it, previewOrder.indexOf(it) > previewOrder.indexOf(viewed))
                         }
                         if (target == null) closePreview = true

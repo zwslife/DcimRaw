@@ -86,7 +86,8 @@ internal fun GridScreen(
     photos: List<PhotoEntity>, gridState: LazyGridState, interactive: Boolean, thumbnailEdge: Int,
     scanning: Boolean,
     onChangeDir: () -> Unit, onOpen: (String) -> Unit,
-    localSource: Boolean, directoryGranted: Boolean, directoryReadable: Boolean,
+    localSource: Boolean, directoryGranted: Boolean, directoryError: String?,
+    onRetryDirectory: () -> Unit, onForgetDirectory: () -> Unit,
     onLocal: () -> Unit, onDirectory: () -> Unit,
     onMediaAccess: (() -> Unit)?,
     onVideoAccess: (() -> Unit)?,
@@ -149,6 +150,7 @@ internal fun GridScreen(
         rememberGalleryCaptureSummary(photos, gridState, headerBottom, originalMedia, localSource).value
     } else null
     val defaultViewConfig = LocalViewConfiguration.current
+    val directoryProblem = directoryError.takeIf { !localSource && recentlyDeleted == null && !selecting }
     val galleryViewConfig = remember(defaultViewConfig) {
         object : ViewConfiguration by defaultViewConfig {
             override val longPressTimeoutMillis = 450L
@@ -164,17 +166,23 @@ internal fun GridScreen(
     }
     Box(Modifier.fillMaxSize().background(surface).then(covered)) {
         if (photos.isEmpty()) {
-            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.align(Alignment.Center).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 StudioIcon(StudioSymbol.Images, Modifier.size(44.dp), tint = StudioColors.Muted)
                 if (recentlyDeleted?.failed == true) StudioPillButton("重新加载", onRetryRecentlyDeleted, Modifier.padding(top = 12.dp))
                 else Text(when {
+                    directoryProblem != null -> directoryProblem
                     loadingAlbum || recentlyDeleted?.loading == true -> "正在加载…"
                     recentlyDeleted != null -> "没有最近删除的照片或视频"
                     scanning -> "正在查找照片和视频…"
-                    !localSource && !directoryReadable -> "授权目录暂不可读取"
                     albumTitle != null -> "相册为空"
                     else -> "当前来源没有照片或视频"
                 }, Modifier.padding(top = 16.dp), color = StudioColors.Muted)
+                if (directoryProblem != null) Row(
+                    Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    StudioPillButton("重试", onRetryDirectory, enabled = !scanning)
+                    StudioPillButton("重新授权", onChangeDir)
+                }
             }
         } else {
             if (interactive) PrefetchGalleryThumbnails(photos, thumbnailEdge, ahead = 28, behind = 8) {
@@ -190,7 +198,7 @@ internal fun GridScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(GalleryColumnCount),
                     state = gridState,
-                    userScrollEnabled = interactive && !selecting && !fastScrolling,
+                    userScrollEnabled = interactive && !deleting && !fastScrolling,
                     modifier = Modifier.fillMaxSize().galleryGlassSource(LocalGalleryGlassBackdrop.current)
                         .background(surface).then(selectionGestures),
                     contentPadding = PaddingValues(top = topPadding, bottom = safeBottom + tabSpace),
@@ -264,13 +272,21 @@ internal fun GridScreen(
                                 enabled = interactive && !deleting, tint = icons, iconSize = GalleryTopGlyphSize)
                         } else {
                             if (albumTitle == null) GallerySourceMenu(localSource, directoryGranted, onLocal, onDirectory,
-                                onChangeDir, onMediaAccess, openPrivacy, mediaManagementGranted, onManageMedia, dark, icons, interactive)
+                                onChangeDir, onRetryDirectory, onForgetDirectory,
+                                onMediaAccess, openPrivacy, mediaManagementGranted, onManageMedia, dark, icons, interactive)
                             FloatingToolbarAction(StudioSymbol.SquareCheck, "选择照片", { onBeginSelection(null) },
                                 enabled = interactive && photos.isNotEmpty(), tint = icons, iconSize = GalleryTopGlyphSize)
                         }
                     }
                 }
-                if (capture != null) Row(
+                if (directoryProblem != null && photos.isNotEmpty()) Row(
+                    Modifier.fillMaxWidth().height(GallerySummaryHeight).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(directoryProblem, Modifier.weight(1f), color = chrome.ink, fontSize = 13.sp)
+                    StudioPillButton("重试", onRetryDirectory, enabled = interactive && !scanning)
+                    StudioPillButton("重新授权", onChangeDir, enabled = interactive)
+                } else if (capture != null) Row(
                     Modifier.fillMaxWidth().height(GallerySummaryHeight)
                         .padding(start = 16.dp, end = 16.dp, top = 3.dp, bottom = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -309,7 +325,8 @@ internal fun GridScreen(
 
 @Composable
 internal fun GallerySourceMenu(local: Boolean, directoryGranted: Boolean, onLocal: () -> Unit,
-    onDirectory: () -> Unit, onChangeDir: () -> Unit, onMediaAccess: (() -> Unit)?, onPrivacy: () -> Unit,
+    onDirectory: () -> Unit, onChangeDir: () -> Unit, onRetryDirectory: () -> Unit, onForgetDirectory: () -> Unit,
+    onMediaAccess: (() -> Unit)?, onPrivacy: () -> Unit,
     mediaManagementGranted: Boolean, onManageMedia: (() -> Unit)?, dark: Boolean, icons: Color, enabled: Boolean) {
     var open by remember { mutableStateOf(false) }
     val menu = if (dark) Color(0xFF25262A) else Color.White
@@ -338,6 +355,14 @@ internal fun GallerySourceMenu(local: Boolean, directoryGranted: Boolean, onLoca
             GallerySourceChoice(if (directoryGranted) "更换授权目录" else "添加目录", StudioSymbol.Plus, ink) {
                 open = false
                 onChangeDir()
+            }
+            if (directoryGranted && !local) GallerySourceChoice("重试读取目录", StudioSymbol.RefreshCw, ink) {
+                open = false
+                onRetryDirectory()
+            }
+            if (directoryGranted) GallerySourceChoice("取消目录授权", StudioSymbol.X, ink) {
+                open = false
+                onForgetDirectory()
             }
             HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = current)
             if (onManageMedia != null) {
