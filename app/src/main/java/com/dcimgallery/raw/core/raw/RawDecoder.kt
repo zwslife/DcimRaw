@@ -52,6 +52,10 @@ object RawDecoder {
         dst: Bitmap,
     ): Boolean
 
+    /** Apply a 3D color table to an unpublished sRGB RGBA bitmap. */
+    external fun applyCubeLut(bitmap: Bitmap, size: Int, domain: FloatArray, rgb: FloatArray,
+        strength: Float): Boolean
+
     /** 对尚未发布的调色结果应用蒙版，覆盖率会按像素中心双线性采样。 */
     external fun applyMasks(
         bitmap: Bitmap, matrices: FloatArray, luts: FloatArray, hsls: FloatArray, effects: FloatArray,

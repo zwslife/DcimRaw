@@ -1,0 +1,3 @@
+PixCake: Classic LUT tables from the supplied local test export.
+LUT Archive: See LICENSE-LUT-Archive.txt.
+ColorReps: See the supplied ColorReps source notes, disclaimer and guide.

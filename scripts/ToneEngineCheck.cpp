@@ -1,4 +1,4 @@
-#include "../app/src/main/cpp/tone_engine.h"
+#include "../app/src/main/cpp/cube_lut.h"
 #include <cassert>
 #include <chrono>
 #include <fstream>
@@ -32,7 +32,30 @@ std::vector<uint8_t> render(std::vector<uint8_t>& src,int w,int h,RenderData d) 
 double difference(const std::vector<uint8_t>& a,const std::vector<uint8_t>& b) {
     double sum=0;for(size_t i=0;i<a.size();++i)sum+=std::abs(static_cast<int>(a[i])-b[i]);return sum/a.size();
 }
+void checkCubeLut() {
+    std::vector<float> table;
+    for (int b = 0; b < 2; ++b) {
+        for (int g = 0; g < 2; ++g) {
+            for (int r = 0; r < 2; ++r) {
+                table.insert(table.end(), {static_cast<float>(b), static_cast<float>(g), .25f + .5f * r});
+            }
+        }
+    }
+    const float unit[] = {0, 0, 0, 1, 1, 1};
+    const std::array<uint8_t, 12> input = {64, 128, 192, 255, 32, 64, 96, 128, 7, 7, 7, 7};
+    auto pixels = input;
+    ImageView view{pixels.data(), 2, 1, 12, 4};
+    dcimraw_cube::apply(view, 2, unit, table.data(), 0.f);
+    assert(pixels == input);
+    dcimraw_cube::apply(view, 2, unit, table.data(), .5f);
+    assert((pixels == std::array<uint8_t, 12>{128, 128, 144, 255, 64, 64, 72, 128, 7, 7, 7, 7}));
+    pixels = input;
+    const float custom[] = {.5f, 0, 0, 1, 1, .5f};
+    dcimraw_cube::apply(view, 2, custom, table.data(), 1.f);
+    assert((pixels == std::array<uint8_t, 12>{255, 128, 64, 255, 128, 64, 32, 128, 7, 7, 7, 7}));
+}
 void checks() {
+    checkCubeLut();
     const int w=127,h=91;auto src=fixture(w,h);auto d=defaults();
     assert(render(src,w,h,d)==src);
     // RGB tables must affect only their channel, and masks must use identical curves.

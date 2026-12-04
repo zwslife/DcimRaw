@@ -247,6 +247,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val tonePreview by viewModel.tonePreview.collectAsState()
     val toneFull by viewModel.toneFull.collectAsState()
     val masks by viewModel.masks.collectAsState()
+    val filters by viewModel.filters.collectAsState()
+    val filterPreviewSource by viewModel.filterPreviewSource.collectAsState()
     val geometry by viewModel.geometry.collectAsState()
     val editingUri by viewModel.editingUri.collectAsState()
     val editBusy by viewModel.editBusy.collectAsState()
@@ -477,6 +479,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                         tonePreview = tonePreview.takeUnless { showsRecentlyDeleted },
                         toneFull = toneFull.takeUnless { showsRecentlyDeleted },
                         masks = if (showsRecentlyDeleted) emptyMap() else masks,
+                        filters = if (showsRecentlyDeleted) emptyMap() else filters,
                         geometry = if (showsRecentlyDeleted) emptyMap() else geometry,
                         canPasteEdits = canPasteEdits,
                         onCopyEdits = viewModel::copyEdits,
@@ -534,7 +537,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                                 })
                         },
                         onEnsureToneEngine = viewModel::ensureToneEngine,
-                        onTonePanelDone = viewModel::renderToneFullDisplay,
+                        onTonePanelDone = { if (editingUri == null) viewModel.renderToneFullDisplay(it) },
                         onPageChanged = { uri ->
                             if (showsRecentlyDeleted) recentPreviewUri = uri else viewModel.onPagerPageChanged(uri)
                         },
@@ -563,12 +566,16 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 tone = toneParams[editingPhoto.uri] ?: com.dcimgallery.raw.core.tone.ToneParams(),
                 layers = masks[editingPhoto.uri].orEmpty(),
                 geometry = geometry[editingPhoto.uri] ?: com.dcimgallery.raw.core.geometry.PhotoGeometry(),
+                filter = filters[editingPhoto.uri],
+                filterSource = filterPreviewSource?.takeIf { it.first == editorUri }?.second,
                 busy = editBusy,
                 onTone = { viewModel.setTone(editingPhoto.uri, it) },
                 onMasks = { viewModel.setMasks(editingPhoto.uri, it) },
                 onGeometry = { viewModel.setGeometry(editingPhoto.uri, it) },
+                onSelectFilter = { viewModel.selectFilter(editingPhoto.uri, it) },
+                onFilterStrength = { id, strength -> viewModel.setFilterStrength(editingPhoto.uri, id, strength) },
                 onFinish = { save ->
-                    if (save && viewModel.hasVisibleEditDraft()) showSaveOptions = true
+                    if (save && viewModel.needsEditorSaveChoice()) showSaveOptions = true
                     else viewModel.finishEditing(save)
                 },
                 onEnsureEngine = { viewModel.ensureToneEngine(editingPhoto) },

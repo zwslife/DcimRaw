@@ -27,7 +27,7 @@ src = root / 'app/src/main/java/com/dcimgallery/raw'
 output = root / '.gradle/host-checks'
 output.mkdir(parents=True, exist_ok=True)
 sources = [src / p for p in ['core/geometry/PhotoGeometry.kt', 'core/tone/ToneParams.kt',
-    'core/tone/MaskLayer.kt', 'core/tone/PhotoEditClipboard.kt', 'core/tone/HistogramData.kt',
+    'core/tone/MaskLayer.kt', 'core/tone/PhotoEditClipboard.kt', 'core/tone/FilterSelection.kt', 'core/tone/BundledFilters.kt', 'core/tone/HistogramData.kt',
     'core/tone/TonePreviewScheduler.kt', 'data/scan/ScanBatcher.kt', 'data/scan/AutomaticMediaFilter.kt',
     'data/scan/DirectoryAlbumNames.kt',
     'data/repo/IncrementalIndex.kt',

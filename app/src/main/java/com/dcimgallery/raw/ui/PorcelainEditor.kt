@@ -41,11 +41,12 @@ internal val ToneTools = listOf(
 internal val MaskToolEntry = EditTool("蒙版", StudioSymbol.Scan)
 internal val CropToolEntry = EditTool("旋转裁切", StudioSymbol.Frame)
 internal val PortraitToolEntry = EditTool("人像", StudioSymbol.Focus)
+internal val FilterToolEntry = EditTool("滤镜", StudioSymbol.Filter)
 private val ToolMenuOrder = listOf(0, 6, 1, 2, 3, 4, 5)
 
 @Composable
-internal fun PorcelainPanel(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+internal fun PorcelainPanel(modifier: Modifier = Modifier.fillMaxSize(), content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
         .background(StudioColors.Surface)
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
         .padding(top = 8.dp), content = content)
@@ -55,14 +56,21 @@ internal fun PorcelainPanel(content: @Composable ColumnScope.() -> Unit) {
 internal fun EditorToolPicker(tool: EditTool, onPick: (EditTool) -> Unit, maskOnly: Boolean = false,
     modifier: Modifier = Modifier, menuActions: EditorMenuActions? = null) {
     var expanded by remember { mutableStateOf(false) }
-    val choices = ToolMenuOrder.filter { !maskOnly || it != 6 }.map(ToneTools::get) +
-        if (maskOnly) emptyList() else listOf(PortraitToolEntry, MaskToolEntry, CropToolEntry)
+    val choices = buildList {
+        if (!maskOnly) add(FilterToolEntry)
+        for (index in ToolMenuOrder) {
+            if (maskOnly && index == 6) continue
+            add(ToneTools[index])
+        }
+        if (!maskOnly) addAll(listOf(PortraitToolEntry, MaskToolEntry, CropToolEntry))
+    }
     Box(modifier) {
-        Row(Modifier.height(44.dp).studioPressable { expanded = true }, verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.height(32.dp).galleryGlass(galleryControlFill(LocalDarkAppearance.current)).padding(horizontal = 8.dp),
+        Row(Modifier.heightIn(min = 44.dp).studioPressable { expanded = true }, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = 32.dp).galleryGlass(galleryControlFill(LocalDarkAppearance.current))
+                .padding(horizontal = 8.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 StudioIcon(tool.symbol, Modifier.size(14.dp), tint = StudioColors.Accent)
-                Text(tool.label, fontSize = 13.sp, maxLines = 1)
+                Text(tool.label, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1)
                 StudioIcon(StudioSymbol.ChevronRight, Modifier.size(12.dp).rotate(90f), tint = StudioColors.Muted)
             }
         }
