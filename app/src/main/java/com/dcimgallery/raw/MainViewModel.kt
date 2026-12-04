@@ -22,9 +22,14 @@ import com.dcimgallery.raw.core.raw.RawDecoder
 import com.dcimgallery.raw.core.saf.SafManager
 import com.dcimgallery.raw.core.tone.ToneParams
 import com.dcimgallery.raw.core.tone.TonePreviewScheduler
+import com.dcimgallery.raw.core.tone.DefaultFilterStrength
+import com.dcimgallery.raw.core.tone.FilterCatalog
+import com.dcimgallery.raw.core.tone.FilterSelection
 import com.dcimgallery.raw.core.tone.MaskLayer
 import com.dcimgallery.raw.core.tone.MaskRenderCache
 import com.dcimgallery.raw.core.tone.PhotoEdits
+import com.dcimgallery.raw.core.tone.hasColorChanges
+import com.dcimgallery.raw.core.tone.hasEffect
 import com.dcimgallery.raw.core.tone.hasVisibleChanges
 import com.dcimgallery.raw.core.tone.PhotoEditClipboard
 import com.dcimgallery.raw.data.db.PhotoEntity
@@ -311,6 +316,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val masks: StateFlow<Map<String, List<MaskLayer>>> = _masks
     private val _geometry = MutableStateFlow<Map<String, PhotoGeometry>>(emptyMap())
     val geometry: StateFlow<Map<String, PhotoGeometry>> = _geometry
+    private val _filters = MutableStateFlow<Map<String, FilterSelection?>>(emptyMap())
+    val filters = _filters.asStateFlow()
     private val editStore = galleryApp.photoEdits
     private val _editWriteAuthorization = MutableStateFlow<EditWriteAuthorization?>(null)
     val editWriteAuthorization = _editWriteAuthorization.asStateFlow()
@@ -329,6 +336,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val undoEdits = ArrayDeque<PhotoEdits>()
     private val redoEdits = ArrayDeque<PhotoEdits>()
+    private val filterStrengths = mutableMapOf<String, Int>()
+    // The session keeps recipes even after clearing or undoing the last selected filter.
+    private val editorUsedFilter: Boolean get() = filterStrengths.isNotEmpty()
     private var continuousEdit = false
     private var recordedGesture = false
     private val _editHistory = MutableStateFlow(false to false)
@@ -346,6 +356,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun clearEditHistory() {
         undoEdits.clear()
         redoEdits.clear()
+        filterStrengths.clear()
         editingGesture(false)
         publishEditHistory()
     }
@@ -368,7 +379,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         to.addLast(editSnapshot(uri))
         editingGesture(false)
         _geometry.update { it + (uri to snapshot.geometry) }
-        replaceToneAndMasks(uri, snapshot)
+        replaceColorEdits(uri, snapshot)
         publishEditHistory()
     }
 
@@ -390,7 +401,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val index = visiblePhotos.indexOfFirst { it.uri == uri }
                     if (index < 0 || selectedIndex.value < 0 || currentPhotoUri != uri) return@withLock
                     clearEditHistory()
-                    editBaseline = uri to editSnapshot(uri)
+                    val snapshot = editSnapshot(uri)
+                    editBaseline = uri to snapshot
+                    rememberFilterStrength(snapshot.filter)
                     selectedIndex.value = index
                     _editingUri.value = uri
                 }
@@ -421,9 +434,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _toneParams.update { it + (uri to baseline.tone) }
                         _masks.update { it + (uri to baseline.masks) }
                         _geometry.update { it + (uri to baseline.geometry) }
+                        _filters.update { it + (uri to baseline.filter) }
                         if (toneFull.value?.first == uri) toneFull.value = null
                         if (tonePreview.value?.first == uri) tonePreview.value = null
-                        if (!baseline.tone.isNeutral || baseline.masks.any { it.enabled && !it.tone.isNeutral }) {
+                        if (baseline.hasColorChanges) {
                             withContext(Dispatchers.Default) { renderTonePreviewLocked(uri) }
                         }
                     }
@@ -440,13 +454,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun hasVisibleEditDraft(): Boolean = editBaseline?.first?.let { editSnapshot(it).hasVisibleChanges } == true
+    fun needsEditorSaveChoice(): Boolean = !editorUsedFilter &&
+        editBaseline?.let { (uri, _) -> editSnapshot(uri).hasVisibleChanges } == true
 
     private suspend fun commitEditorPhoto(
         photo: PhotoEntity, snapshot: PhotoEdits, baseline: PhotoEdits, saveCopy: Boolean,
     ): Boolean {
         val uri = photo.uri
         editSaveMutex.withLock {
+            // Commit the session's editable adjustments even if its last filter was cleared.
+            if (!saveCopy && editorUsedFilter) {
+                withContext(Dispatchers.IO) { editStore.save(uri, snapshot) }
+                renderToneFullDisplay(photo)
+                return true
+            }
             if (!snapshot.hasVisibleChanges) {
                 withContext(Dispatchers.IO) { editStore.save(uri, snapshot) }
                 return true
@@ -486,6 +507,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _toneParams.update { it - uri }
                     _masks.update { it - uri }
                     _geometry.update { it - uri }
+                    _filters.update { it - uri }
                 }
                 toast.value = "原图已更新"
             }
@@ -514,28 +536,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onEditWriteResult(granted: Boolean) { editWriteConsent?.complete(granted) }
 
     private fun editSnapshot(uri: String) = PhotoEdits(_toneParams.value[uri] ?: ToneParams(),
-        _masks.value[uri].orEmpty(), _geometry.value[uri] ?: PhotoGeometry())
+        _masks.value[uri].orEmpty(), _geometry.value[uri] ?: PhotoGeometry(), _filters.value[uri])
     private val editClipboard = PhotoEditClipboard()
     val canPasteEdits = MutableStateFlow(false)
 
     fun copyEdits(uri: String) {
         viewModelScope.launch {
             loadEdits(uri)?.join()
-            editClipboard.copy(PhotoEdits(_toneParams.value[uri] ?: ToneParams(), _masks.value[uri].orEmpty()))
+            editClipboard.copy(editSnapshot(uri))
             canPasteEdits.value = editClipboard.hasValue
-            toast.value = "已复制调色参数（含蒙版）"
+            toast.value = "已复制调色参数（含滤镜与蒙版）"
         }
     }
 
     fun pasteEdits(uri: String) {
         val edits = editClipboard.paste() ?: return
         applyEdits(uri, edits)
-        toast.value = "已粘贴调色参数（含蒙版）"
+        toast.value = "已粘贴调色参数（含滤镜与蒙版）"
     }
 
     fun resetEdits(uri: String) {
         applyEdits(uri, PhotoEdits())
-        toast.value = "已复位全部调色及蒙版"
+        toast.value = "已复位全部调色、滤镜及蒙版"
     }
 
     fun resetEditorEdits() {
@@ -543,24 +565,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_editBusy.value || editSnapshot(uri) == PhotoEdits()) return
         recordEdit(uri)
         _geometry.update { it + (uri to PhotoGeometry()) }
-        replaceToneAndMasks(uri, PhotoEdits())
+        replaceColorEdits(uri, PhotoEdits())
     }
 
     private fun applyEdits(uri: String, edits: PhotoEdits) {
         if (_editBusy.value) return
         val previous = editSnapshot(uri)
-        if (previous.tone == edits.tone && previous.masks == edits.masks) return
+        if (previous.tone == edits.tone && previous.masks == edits.masks && previous.filter == edits.filter) return
         recordEdit(uri)
-        replaceToneAndMasks(uri, edits)
+        replaceColorEdits(uri, edits)
         saveEdits(uri)
     }
 
-    private fun replaceToneAndMasks(uri: String, edits: PhotoEdits) {
+    private fun replaceColorEdits(uri: String, edits: PhotoEdits) {
         _toneParams.update { it + (uri to edits.tone) }
         _masks.update { it + (uri to edits.masks) }
+        _filters.update { it + (uri to edits.filter) }
+        if (editBaseline?.first == uri) rememberFilterStrength(edits.filter)
         if (toneFull.value?.first == uri) toneFull.value = null
         if (tonePreview.value?.first == uri) tonePreview.value = null
         renderTonePreview(uri)
+    }
+
+    fun selectFilter(uri: String, id: String?) {
+        if (_editBusy.value || editBaseline?.first != uri) return
+        if (id != null && FilterCatalog[id] == null) return
+        setFilter(uri, id?.let { FilterSelection(it, filterStrengths[it] ?: DefaultFilterStrength) })
+    }
+
+    fun setFilterStrength(uri: String, id: String, strength: Int) {
+        if (_editBusy.value || editBaseline?.first != uri || _filters.value[uri]?.id != id) return
+        setFilter(uri, FilterSelection(id, strength.coerceIn(0, 100)))
+    }
+
+    private fun setFilter(uri: String, selection: FilterSelection?) {
+        if (_filters.value[uri] == selection) return
+        recordEdit(uri)
+        rememberFilterStrength(selection)
+        _filters.update { it + (uri to selection) }
+        if (toneFull.value?.first == uri) toneFull.value = null
+        renderTonePreview(uri)
+    }
+
+    private fun rememberFilterStrength(selection: FilterSelection?) {
+        if (selection != null && FilterCatalog[selection.id] != null) {
+            filterStrengths[selection.id] = selection.strength
+        }
     }
 
     fun setMasks(uri: String, layers: List<MaskLayer>) {
@@ -588,8 +638,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (editBaseline?.first == uri) return@launch
             withContext(Dispatchers.IO + NonCancellable) {
                 editSaveMutex.withLock {
-                    val snapshot = PhotoEdits(_toneParams.value[uri] ?: ToneParams(), _masks.value[uri].orEmpty(),
-                        _geometry.value[uri] ?: PhotoGeometry())
+                    val snapshot = editSnapshot(uri)
                     runCatching { editStore.save(uri, snapshot) }
                         .onFailure { toast.value = "编辑保存失败：${it.message}" }
                 }
@@ -605,13 +654,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _toneParams.update { if (uri in it) it else it + (uri to saved.tone) }
             _masks.update { if (uri in it) it else it + (uri to saved.masks) }
             _geometry.update { if (uri in it) it else it + (uri to saved.geometry) }
+            _filters.update { if (uri in it) it else it + (uri to saved.filter) }
             renderTonePreview(uri)
         }.also { loadingEdits[uri] = it }
     }
 
     /** 离开编辑页或应用进入后台时立即落盘，取消等待中的防抖。 */
     fun persistEdits() {
-        (_toneParams.value.keys + _masks.value.keys + _geometry.value.keys).forEach { saveEdits(it, 0) }
+        (_toneParams.value.keys + _masks.value.keys + _geometry.value.keys + _filters.value.keys)
+            .forEach { saveEdits(it, 0) }
     }
 
     /** 导出进行中 */
@@ -867,6 +918,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var toneHandleUri: String? = null
     private var previewWidth = 0
     private var previewHeight = 0
+    private data class PreviewBase(val tone: ToneParams, val masks: List<MaskLayer>, val frame: Bitmap)
+    private var previewBase: PreviewBase? = null
+    private val _filterPreviewSource = MutableStateFlow<Pair<String, Bitmap>?>(null)
+    internal val filterPreviewSource = _filterPreviewSource.asStateFlow()
 
     /** uri → 滑杆实时预览小图 */
     val tonePreview = MutableStateFlow<Pair<String, Bitmap>?>(null)
@@ -910,26 +965,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun renderTonePreviewLocked(uri: String) {
         val handle = toneHandle
         if (handle == 0L || previewWidth <= 0 || previewHeight <= 0 || toneHandleUri != uri) return
-        val params = _toneParams.value[uri] ?: ToneParams()
-        val data = params.toRenderData()
-        // 已发布的 Bitmap 不再修改，确保 StateFlow 发出新帧且 Compose 重绘。
-        val out = Bitmap.createBitmap(previewWidth, previewHeight, Bitmap.Config.ARGB_8888)
-        if (RawDecoder.renderTonePreview(handle, data.matrix, data.lut, data.hsl, data.effects, out) &&
-            previewMasks.apply(out, _masks.value[uri].orEmpty(), handle)) {
-            // 连续拖动也发布已完成帧，下一次任务读取最新参数，避免一直等停手。
-            tonePreview.value = uri to out
-        } else {
-            out.recycle()
+        val edits = editSnapshot(uri)
+        val base = previewBase?.takeIf { it.tone == edits.tone && it.masks == edits.masks }?.frame ?: run {
+            val data = edits.tone.toRenderData()
+            val frame = Bitmap.createBitmap(previewWidth, previewHeight, Bitmap.Config.ARGB_8888)
+            if (!RawDecoder.renderTonePreview(handle, data.matrix, data.lut, data.hsl, data.effects, frame) ||
+                !previewMasks.apply(frame, edits.masks, handle)) {
+                frame.recycle()
+                return
+            }
+            // Thumbnails and strength changes both reuse the global and masked adjustments.
+            previewBase = PreviewBase(edits.tone, edits.masks, frame)
+            _filterPreviewSource.value = uri to frame
+            frame
         }
+        val filter = edits.filter
+        if (!filter.hasEffect) {
+            tonePreview.value = uri to base
+            return
+        }
+        val frame = base.copy(Bitmap.Config.ARGB_8888, true) ?: return
+        if (galleryApp.cubeLuts.apply(frame, filter)) tonePreview.value = uri to frame
+        else frame.recycle()
     }
 
     /** 调色面板关闭：全尺寸定稿渲染（大图恢复全画质）。 */
     fun renderToneFullDisplay(photo: PhotoEntity) {
         val uri = photo.uri
         saveEdits(uri, 0)
-        val params = _toneParams.value[uri] ?: ToneParams()
-        val maskLayers = _masks.value[uri].orEmpty()
-        if (params.isNeutral && maskLayers.none { it.enabled && !it.tone.isNeutral }) {
+        val edits = editSnapshot(uri)
+        if (!edits.hasColorChanges) {
             toneFull.value = null
             return
         }
@@ -938,10 +1003,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // 全尺寸渲染只读 src，不占用预览会话锁，避免重新打开面板时被阻塞。
             toneFullMutex.withLock {
                 // 独立串行，避免多次完成操作同时分配多张全尺寸图片。
-                if ((_toneParams.value[uri] ?: ToneParams()) != params ||
-                    _masks.value[uri].orEmpty() != maskLayers || toneHandleUri != uri ||
+                if (editSnapshot(uri) != edits || toneHandleUri != uri ||
                     toneFull.value?.first == uri) return@withLock
-                val data = params.toRenderData()
+                val data = edits.tone.toRenderData()
                 val dst = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
                 var published = false
                 try {
@@ -952,15 +1016,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             // 全尺寸补帧让出 CPU；拨盘实时预览保持正常优先级。
                             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
                             RawDecoder.renderToneFull(src, data.matrix, data.lut, data.hsl, data.effects, dst) &&
-                                fullMasks.apply(dst, maskLayers)
+                                fullMasks.apply(dst, edits.masks) && galleryApp.cubeLuts.apply(dst, edits.filter)
                         } finally {
                             Process.setThreadPriority(previousPriority)
                         }
                     }
                     if (rendered) {
                         withContext(Dispatchers.Main.immediate) {
-                            if ((_toneParams.value[uri] ?: ToneParams()) == params &&
-                                _masks.value[uri].orEmpty() == maskLayers && toneHandleUri == uri) {
+                            if (editSnapshot(uri) == edits && toneHandleUri == uri) {
                                 toneFull.value = uri to dst
                                 published = true
                             }
@@ -1011,6 +1074,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         toneHandleUri = null
         previewWidth = 0
         previewHeight = 0
+        previewBase = null
+        _filterPreviewSource.value = null
         previewMasks.clear()
     }
 
@@ -1034,9 +1099,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 loadEdits(photo.uri)?.join()
                 saveEdits(photo.uri, 0)
                 pendingSaves[photo.uri]?.join()
-                val tone = _toneParams.value[photo.uri] ?: ToneParams()
-                val reason = rawRepository.exportJpeg(photo.uri, photo.displayName, tone, _masks.value[photo.uri].orEmpty(),
-                    _geometry.value[photo.uri] ?: PhotoGeometry())
+                val reason = rawRepository.exportJpeg(photo.uri, photo.displayName, editSnapshot(photo.uri))
                 toast.value = reason?.let { "导出失败：$it" } ?: "已导出到系统相册（Pictures/CR3相册）"
             } finally {
                 _exporting.value = false
@@ -1050,9 +1113,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _exporting.value = true
         try {
             loadEdits(photo.uri)?.join()
-            return rawRepository.prepareSharedJpeg(photo.uri, photo.displayName,
-                _toneParams.value[photo.uri] ?: ToneParams(), _masks.value[photo.uri].orEmpty(),
-                _geometry.value[photo.uri] ?: PhotoGeometry())
+            return rawRepository.prepareSharedJpeg(photo.uri, photo.displayName, editSnapshot(photo.uri))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

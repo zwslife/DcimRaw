@@ -4,7 +4,7 @@ import java.util.UUID
 import com.dcimgallery.raw.core.geometry.PhotoGeometry
 
 data class PhotoEdits(val tone: ToneParams = ToneParams(), val masks: List<MaskLayer> = emptyList(),
-    val geometry: PhotoGeometry = PhotoGeometry())
+    val geometry: PhotoGeometry = PhotoGeometry(), val filter: FilterSelection? = null)
 
 /** App-local clipboard owns a detached snapshot, including normalized mask geometry. */
 class PhotoEditClipboard {
@@ -24,5 +24,5 @@ class PhotoEditClipboard {
             tone = layer.tone.detached(), components = layer.components.map { part ->
                 part.copy(points = part.points.map { it.copy() }, strokeStarts = part.strokeStarts.toList())
             })
-    })
+    }, filter = filter)
 }

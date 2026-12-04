@@ -89,7 +89,11 @@ class PhotoEditStore(context: Context) {
                 if (crop == null) CropRect() else CropRect(crop.optDouble("left", 0.0).toFloat(),
                     crop.optDouble("top", 0.0).toFloat(), crop.optDouble("right", 1.0).toFloat(),
                     crop.optDouble("bottom", 1.0).toFloat())).normalized()
-        } ?: PhotoGeometry())
+        } ?: PhotoGeometry(), root.optJSONObject("filter")?.let { filter ->
+            filter.optString("id").takeIf { it.isNotBlank() }?.let { id ->
+                FilterSelection(id, filter.optInt("strength", DefaultFilterStrength).coerceIn(0, 100))
+            }
+        })
     }.getOrNull()
 
     @Synchronized
@@ -101,7 +105,10 @@ class PhotoEditStore(context: Context) {
             refreshThumbnail(uri)
             return
         }
-        val root = JSONObject().put("version", 5).put("tone", toneJson(edits.tone))
+        val root = JSONObject().put("version", 6).put("tone", toneJson(edits.tone))
+        edits.filter?.let { filter ->
+            root.put("filter", JSONObject().put("id", filter.id).put("strength", filter.strength))
+        }
         val geometry = edits.geometry.normalized()
         root.put("geometry", JSONObject().put("quarterTurns", geometry.quarterTurns)
             .put("straighten", geometry.straighten.toDouble()).put("crop", JSONObject()

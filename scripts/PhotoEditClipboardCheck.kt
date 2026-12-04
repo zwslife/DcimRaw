@@ -1,5 +1,7 @@
 package com.dcimgallery.raw.core.tone
 
+import com.dcimgallery.raw.core.geometry.PhotoGeometry
+
 fun main() {
     val clipboard = PhotoEditClipboard()
     check(!clipboard.hasValue && clipboard.paste() == null)
@@ -15,10 +17,12 @@ fun main() {
     val parts = mutableListOf(MaskComponent(MaskTool.BRUSH, points, strokeStarts = starts, feather = .4f, opacity = .6f))
     val layer = MaskLayer(id = "source", name = "主体", tone = tone, components = parts, enabled = false, inverted = true)
     val layers = mutableListOf(layer)
-    clipboard.copy(PhotoEdits(tone, layers))
+    val filter = FilterSelection("soft-film-v1", 0)
+    clipboard.copy(PhotoEdits(tone, layers, PhotoGeometry(quarterTurns = 1), filter))
     check(clipboard.hasValue)
     val first = clipboard.paste()!!
     check(first.tone == tone && first.masks.single().copy(id = layer.id) == layer)
+    check(first.geometry.isIdentity && first.filter == filter)
     check(first.masks.single().id != layer.id)
     val second = clipboard.paste()!!
     check(second.masks.single().id != first.masks.single().id)

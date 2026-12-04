@@ -2,6 +2,8 @@ package com.dcimgallery.raw.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,12 +16,25 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
@@ -38,6 +53,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dcimgallery.raw.R
 import com.dcimgallery.raw.ui.theme.LocalDarkAppearance
 
@@ -164,6 +182,7 @@ enum class StudioSymbol(val resource: Int, val toolbarResource: Int = resource) 
     Rainbow(R.drawable.studio_rainbow),
     SunDim(R.drawable.studio_sun_dim),
     Frame(R.drawable.studio_frame),
+    Filter(R.drawable.studio_filter),
     Grip(R.drawable.studio_grip),
     CircleOff(R.drawable.studio_circle_off),
     Scale(R.drawable.studio_scale),
@@ -239,15 +258,50 @@ internal fun FloatingToolbarAction(symbol: StudioSymbol, label: String, onClick:
 internal fun CompareButton(photoKey: String?, comparing: Boolean, onCompare: (Boolean) -> Unit,
     modifier: Modifier = Modifier) {
     val change by rememberUpdatedState(onCompare)
-    Box(modifier.size(44.dp).semantics {
-        contentDescription = "按住对比未调色原图"
-        stateDescription = if (comparing) "原图" else "编辑后"
-    }.pointerInput(photoKey) {
-        detectTapGestures(onPress = {
-            change(true)
-            try { tryAwaitRelease() } finally { change(false) }
-        })
-    }, contentAlignment = Alignment.Center) {
+    var focused by remember { mutableStateOf(false) }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(windowFocused) { if (!windowFocused) change(false) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) change(false)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    Box(modifier.size(44.dp)
+        .onFocusChanged { focus ->
+            if (focused && !focus.isFocused) change(false)
+            focused = focus.isFocused
+        }
+        .onPreviewKeyEvent { event ->
+            when (event.key) {
+                Key.Spacebar, Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> when (event.type) {
+                    KeyEventType.KeyDown -> {
+                        if (event.nativeKeyEvent.repeatCount == 0) change(true)
+                        true
+                    }
+                    KeyEventType.KeyUp -> { change(false); true }
+                    else -> false
+                }
+                else -> false
+            }
+        }
+        .focusable()
+        .semantics {
+            contentDescription = "原图对比"
+            role = Role.Button
+            stateDescription = if (comparing) "原图" else "编辑后"
+            // A screen reader activation has no corresponding release action.
+            onClick(label = if (comparing) "查看编辑后" else "查看原图") { change(!comparing); true }
+        }
+        .pointerInput(photoKey) {
+            detectTapGestures(onPress = {
+                change(true)
+                try { tryAwaitRelease() } finally { change(false) }
+            })
+        }, contentAlignment = Alignment.Center) {
+        if (focused) Box(Modifier.size(36.dp).border(2.dp, StudioColors.Accent, CircleShape))
         Box(Modifier.size(28.dp).galleryGlass(galleryControlFill(LocalDarkAppearance.current)),
             contentAlignment = Alignment.Center) {
             StudioIcon(StudioSymbol.Compare, Modifier.size(18.dp), tint = StudioColors.Ink)

@@ -8,6 +8,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -24,6 +26,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.dcimgallery.raw.core.geometry.PhotoGeometry
 import com.dcimgallery.raw.core.tone.*
 import com.dcimgallery.raw.data.db.PhotoEntity
@@ -35,12 +38,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val EditorViewerFadeNanos = 100_000_000L
 private const val EditorMotionDelayNanos = 72_000_000L
 
+private enum class EditorTool { TONE, MASK, CROP, FILTER, PORTRAIT }
+
 /** A single editing workspace. All tools share one draft, Cancel and Done. */
 @Composable
 internal fun PhotoEditorScreen(photo: PhotoEntity, decoded: Bitmap, frame: Bitmap,
-    tone: ToneParams, layers: List<MaskLayer>, geometry: PhotoGeometry, busy: Boolean,
+    tone: ToneParams, layers: List<MaskLayer>, geometry: PhotoGeometry,
+    filter: FilterSelection?, filterSource: Bitmap?, busy: Boolean,
     onTone: (ToneParams) -> Unit, onMasks: (List<MaskLayer>) -> Unit,
-    onGeometry: (PhotoGeometry) -> Unit, onFinish: (Boolean) -> Unit,
+    onGeometry: (PhotoGeometry) -> Unit, onSelectFilter: (String?) -> Unit,
+    onFilterStrength: (String, Int) -> Unit, onFinish: (Boolean) -> Unit,
     onEnsureEngine: () -> Unit,
     origin: PhotoEditOrigin?, onOpened: () -> Unit,
     returning: Boolean, returnProgress: () -> Float,
@@ -49,7 +56,8 @@ internal fun PhotoEditorScreen(photo: PhotoEntity, decoded: Bitmap, frame: Bitma
     onPaste: () -> Unit, onReset: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var tool by rememberSaveable(photo.uri) { mutableIntStateOf(0) }
+    var tool by rememberSaveable(photo.uri) { mutableStateOf(EditorTool.FILTER) }
+    var filterCollection by rememberSaveable(photo.uri) { mutableStateOf(FilterCollection.ALL) }
     var section by rememberSaveable(photo.uri) { mutableIntStateOf(0) }
     var comparing by remember(photo.uri, tool) { mutableStateOf(false) }
     val menuActions: EditorMenuActions = { dismiss ->
@@ -61,12 +69,13 @@ internal fun PhotoEditorScreen(photo: PhotoEntity, decoded: Bitmap, frame: Bitma
     }
     fun pick(entry: EditTool) {
         when (entry) {
-            MaskToolEntry -> tool = 1
-            CropToolEntry -> tool = 2
-            PortraitToolEntry -> tool = 4
+            MaskToolEntry -> tool = EditorTool.MASK
+            CropToolEntry -> tool = EditorTool.CROP
+            PortraitToolEntry -> tool = EditorTool.PORTRAIT
+            FilterToolEntry -> tool = EditorTool.FILTER
             else -> {
                 section = ToneTools.indexOf(entry)
-                tool = 0
+                tool = EditorTool.TONE
             }
         }
     }
@@ -89,7 +98,7 @@ internal fun PhotoEditorScreen(photo: PhotoEntity, decoded: Bitmap, frame: Bitma
     fun previewBounds(bitmap: Bitmap, shape: PhotoGeometry): Rect? {
         val (size, position) = previewViewport ?: return null
         val fitted = photoFitBounds(bitmap, shape, size)
-        if (tool == 2) {
+        if (tool == EditorTool.CROP) {
             val halfSize = Offset(fitted.width, fitted.height) * (CropPreviewInsetFraction / 2f)
             val center = fitted.center + position
             return Rect(center - halfSize, center + halfSize)
@@ -175,16 +184,17 @@ internal fun PhotoEditorScreen(photo: PhotoEntity, decoded: Bitmap, frame: Bitma
             val availablePlotWidth = (maxWidth - TonePanelSidePadding * 2).coerceAtLeast(0.dp)
             val usableHeight = (maxHeight - bottomInset).coerceAtLeast(0.dp)
             val reservedPreview = minOf(160.dp, usableHeight * .40f)
+            val filterPanelMaxHeight = usableHeight - reservedPreview
             val availablePlotHeight = (usableHeight - reservedPreview - ToneCurvePanelChromeHeight).coerceAtLeast(0.dp)
             val curvePanelHeight = minOf(availablePlotWidth, availablePlotHeight, 260.dp) + ToneCurvePanelChromeHeight
             val targetPanelHeight = when {
-                tool == 0 && section == 6 -> curvePanelHeight
-                tool == 1 -> minOf(curvePanelHeight, 246.dp)
-                tool == 2 -> minOf(curvePanelHeight, 184.dp)
+                tool == EditorTool.TONE && section == 6 -> curvePanelHeight
+                tool == EditorTool.MASK -> minOf(curvePanelHeight, 246.dp)
+                tool == EditorTool.CROP -> minOf(curvePanelHeight, 184.dp)
                 else -> minOf(curvePanelHeight, 216.dp)
             }.coerceAtMost(usableHeight)
             val panelHeight by animateDpAsState(targetPanelHeight, tween(240), label = "editor panel height")
-            if (tool == 2) CropEditorContent(photo.uri, displayedFrame, displayedGeometry, onGeometry,
+            if (tool == EditorTool.CROP) CropEditorContent(photo.uri, displayedFrame, displayedGeometry, onGeometry,
                 panelHeight = panelHeight + bottomInset, sourceWidth = decoded.width, sourceHeight = decoded.height,
                 onPick = ::pick, onGesture = onGesture, menuActions = menuActions,
                 viewportModifier = measurePreview.graphicsLayer { alpha = previewAlpha() },
@@ -198,9 +208,9 @@ internal fun PhotoEditorScreen(photo: PhotoEntity, decoded: Bitmap, frame: Bitma
                     .then(measurePreview)
                     .clipToBounds()
                     .graphicsLayer { alpha = previewAlpha() }
-                    .editorImageGestures(gesture, tool == 1)
+                    .editorImageGestures(gesture, tool == EditorTool.MASK)
                     .pointerInput(tool) {
-                        if (tool != 1) detectTapGestures(onDoubleTap = { gesture.onDoubleTap(it) })
+                        if (tool != EditorTool.MASK) detectTapGestures(onDoubleTap = { gesture.onDoubleTap(it) })
                     }) {
                     Box(Modifier.fillMaxSize().graphicsLayer {
                         transformOrigin = TransformOrigin(0f, 0f)
@@ -208,7 +218,7 @@ internal fun PhotoEditorScreen(photo: PhotoEntity, decoded: Bitmap, frame: Bitma
                         translationX = gesture.offset.x; translationY = gesture.offset.y
                     }) {
                         PhotoGeometryViewport(displayedFrame, displayedGeometry, photo.displayName, Modifier.fillMaxSize()) {
-                            if (tool == 1 && !comparing) MaskOverlay(selected, component, maskTool, false,
+                            if (tool == EditorTool.MASK && !comparing) MaskOverlay(selected, component, maskTool, false,
                                 radius, feather, opacity, overlay, decoded.width, decoded.height,
                                 editable = !adjusting && !busy, onCommit = { index, part ->
                                     selected?.let { layer ->
@@ -224,24 +234,35 @@ internal fun PhotoEditorScreen(photo: PhotoEntity, decoded: Bitmap, frame: Bitma
                                 }, modifier = Modifier.fillMaxSize())
                         }
                     }
+                    if (comparing && tool == EditorTool.FILTER) {
+                        Text("原图", Modifier.align(Alignment.TopCenter).padding(top = 10.dp)
+                            .background(capsule, RoundedCornerShape(20.dp)).padding(horizontal = 12.dp, vertical = 5.dp),
+                            color = ink, fontSize = 12.sp)
+                    }
                     CompareButton(photo.uri, comparing, { comparing = it },
                         Modifier.align(Alignment.BottomEnd).graphicsLayer { alpha = openingAlpha() })
                 }
-                Box(Modifier.fillMaxWidth().height(panelHeight + bottomInset).graphicsLayer {
+                val panelSize = if (tool == EditorTool.FILTER) Modifier.heightIn(
+                    min = minOf(if (filterCollection == FilterCollection.ALL) 216.dp else 252.dp, filterPanelMaxHeight) + bottomInset,
+                    max = filterPanelMaxHeight + bottomInset,
+                ) else Modifier.height(panelHeight + bottomInset)
+                Box(Modifier.fillMaxWidth().then(panelSize).graphicsLayer {
                     alpha = controlsAlpha()
                     translationY = (if (returning) returnProgress() else 1f - openingAlpha()) * 24.dp.toPx()
-                }) {
+                }, propagateMinConstraints = tool == EditorTool.FILTER) {
                     when (tool) {
-                        4 -> PortraitLightPanel(frame, geometry, layers, busy, onApply = {
+                        EditorTool.PORTRAIT -> PortraitLightPanel(frame, geometry, layers, busy, onApply = {
                             selectedId = it.last().id
                             component = -1
                             onMasks(it)
                         }, onPick = ::pick, menuActions = menuActions)
-                        1 -> MaskPanel(layers, selectedId, { selectedId = it; component = -1 }, onMasks,
+                        EditorTool.MASK -> MaskPanel(layers, selectedId, { selectedId = it; component = -1 }, onMasks,
                             maskTool, { maskTool = it }, radius, { radius = it },
                             feather, { feather = it }, opacity, { opacity = it }, { component = it },
                             { adjusting = it }, onGesture, { overlay = it },
                             thumbnail = frame, onPick = ::pick, menuActions = menuActions)
+                        EditorTool.FILTER -> FilterPanel(filter, filterCollection, { filterCollection = it },
+                            filterSource, geometry, onSelectFilter, onFilterStrength, onGesture, ::pick, menuActions)
                         else -> TonePanel(photo.uri, section, tone, onTone, onGesture, ::pick, menuActions)
                     }
                 }
@@ -259,8 +280,11 @@ internal fun PhotoEditorScreen(photo: PhotoEntity, decoded: Bitmap, frame: Bitma
                 FloatingToolbarAction(StudioSymbol.Redo2, "重做上一步", { onHistory(true) },
                     enabled = canRedo && !busy, tint = ink, iconSize = GalleryTopGlyphSize)
             }
+            val filterTool = tool == EditorTool.FILTER
             GalleryCircleButton(StudioSymbol.Check, "完成", { finish(true) },
-                capsule, ink, Modifier.align(Alignment.CenterEnd), enabled = !busy && !returning)
+                if (filterTool) StudioColors.Accent else capsule,
+                if (filterTool) StudioColors.OnAccent else ink,
+                Modifier.align(Alignment.CenterEnd), enabled = !busy && !returning)
         }
 
         motion?.let { AnimatedPhotoBounds(it) { openingProgress } }

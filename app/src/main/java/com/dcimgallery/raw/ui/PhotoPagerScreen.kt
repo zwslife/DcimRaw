@@ -111,6 +111,8 @@ import com.dcimgallery.raw.core.coil.videoPoster
 import com.dcimgallery.raw.core.exif.ExifInfo
 import com.dcimgallery.raw.core.tone.ToneParams
 import com.dcimgallery.raw.core.tone.MaskLayer
+import com.dcimgallery.raw.core.tone.FilterSelection
+import com.dcimgallery.raw.core.tone.hasEffect
 import com.dcimgallery.raw.core.raw.PhotoFileType
 import com.dcimgallery.raw.core.raw.PhotoFormatProbe
 import com.dcimgallery.raw.data.db.PhotoEntity
@@ -170,6 +172,7 @@ internal fun PhotoPagerScreen(
     tonePreview: Pair<String, Bitmap>?,
     toneFull: Pair<String, Bitmap>?,
     masks: Map<String, List<MaskLayer>>,
+    filters: Map<String, FilterSelection?>,
     geometry: Map<String, PhotoGeometry>,
     canPasteEdits: Boolean,
     onCopyEdits: (String) -> Unit,
@@ -337,7 +340,6 @@ internal fun PhotoPagerScreen(
         if (currentFileType != PhotoFileType.CR3) exportEmbedded = false
     }
     val canEdit = onRestore == null && pagePhoto?.isVideo == false
-    val currentMasks = current?.let { masks[it.uri] }.orEmpty()
 
     LaunchedEffect(Unit) { gestureState.attach(scope) }
     val settledCallback by rememberUpdatedState(onPageSettled)
@@ -360,8 +362,9 @@ internal fun PhotoPagerScreen(
     }
     // 调色会话：打开面板或已有调色参数且解码就绪时建立
     val curDecodedReady = !showingFilmstripPreview && current != null && decodedMap.containsKey(current.uri)
-    val hasCurrentEdits = current?.let { !(toneParams[it.uri] ?: ToneParams()).isNeutral } == true ||
-        currentMasks.any { it.enabled && !it.tone.isNeutral }
+    fun hasColorEdits(uri: String) = toneParams[uri]?.isNeutral == false ||
+        masks[uri].orEmpty().any { it.enabled && !it.tone.isNeutral } || filters[uri].hasEffect
+    val hasCurrentEdits = current?.let { hasColorEdits(it.uri) } == true
     // Use the same edited frame as the photo, excluding the colored mask overlay.
     val histogramSource = current?.takeIf { !it.isVideo && showHistogram && !showingFilmstripPreview }?.let { photo ->
         val decoded = decodedMap[photo.uri]
@@ -395,13 +398,11 @@ internal fun PhotoPagerScreen(
     }
 
     fun photoFrame(photo: PhotoEntity): Bitmap? {
-        val tone = toneParams[photo.uri] ?: ToneParams()
         val decoded = decodedMap[photo.uri]
-        val hasLocalTone = masks[photo.uri].orEmpty().any { it.enabled && !it.tone.isNeutral }
-        val edited = if (tone.isNeutral && !hasLocalTone) null else {
+        val edited = if (hasColorEdits(photo.uri)) {
             toneFull?.takeIf { it.first == photo.uri }?.second
                 ?: tonePreview?.takeIf { it.first == photo.uri }?.second
-        }
+        } else null
         return edited ?: decoded ?: fallbackBitmaps[photo.uri] ?: arrivalBitmap?.takeIf { photo.uri == landing?.targetUri }
     }
 

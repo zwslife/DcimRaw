@@ -62,7 +62,8 @@ internal data class GalleryThumbnail(
 ) {
     val cacheKey = when {
         photo.isVideo -> keyFor(2)
-        renderEdits -> keyFor(3) + "|$revision"
+        // Rebuild edited thumbnails that may include the retired LUTs.
+        renderEdits -> keyFor(if (revision == 0L) 3 else 4) + "|$revision"
         revision != 0L -> keyFor(1) + "|$revision"
         else -> keyFor(1)
     }
@@ -147,9 +148,9 @@ internal class GalleryThumbnailFetcher private constructor(
             loader.memoryCache?.get(model.memoryKey)?.bitmap?.let { return@withLock result(it, DataSource.MEMORY) }
             readCached()?.let { return@withLock rememberResult(it) }
             decodeSlots.withPermit {
+                val app = context.applicationContext as GalleryApp
                 val edits = if (model.renderEdits && !photo.isVideo) {
-                    (context.applicationContext as GalleryApp).photoEdits.load(photo.uri)
-                        ?.takeIf { it.hasVisibleChanges }
+                    app.photoEdits.load(photo.uri)?.takeIf { it.hasVisibleChanges }
                 } else null
                 if (Build.VERSION.SDK_INT >= 29 && photo.source == "local" &&
                     !photo.isVideo && !photo.hasRawName() && edits == null && model.revision == 0L) {
@@ -158,7 +159,7 @@ internal class GalleryThumbnailFetcher private constructor(
                 val bitmap = (if (photo.isVideo) videoFrame() else decodeFallback(fit = edits != null))
                     ?: throw IOException("无法读取媒体缩略图")
                 currentCoroutineContext().ensureActive()
-                val edited = edits?.render(bitmap) ?: bitmap
+                val edited = edits?.render(bitmap, app.cubeLuts) ?: bitmap
                 val thumbnail = if (model.square) square(edited) else fit(edited)
                 if (edited !== bitmap && edited !== thumbnail) edited.recycle()
                 writes.enqueue(cache, key, thumbnail)

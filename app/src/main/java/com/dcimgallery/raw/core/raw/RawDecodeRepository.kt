@@ -12,13 +12,10 @@ import android.provider.MediaStore
 import android.util.LruCache
 import androidx.core.content.FileProvider
 import com.dcimgallery.raw.GalleryApp
-import com.dcimgallery.raw.core.tone.ToneParams
-import com.dcimgallery.raw.core.tone.MaskLayer
 import com.dcimgallery.raw.core.tone.PhotoEdits
 import com.dcimgallery.raw.core.tone.render
 import com.dcimgallery.raw.core.cr3.Cr3Parser
 import com.dcimgallery.raw.core.cr3.extractFullJpegPreview
-import com.dcimgallery.raw.core.geometry.PhotoGeometry
 import com.dcimgallery.raw.data.db.PhotoEntity
 import java.io.File
 import java.io.InputStream
@@ -124,7 +121,7 @@ class RawDecodeRepository(private val app: GalleryApp) {
             var frame = source
             var encoded = false
             try {
-                frame = edits.render(source)
+                frame = edits.render(source, app.cubeLuts)
                 check(staged.outputStream().buffered().use { frame.compress(format, 96, it) }) {
                     "无法编码编辑后的照片"
                 }
@@ -183,11 +180,10 @@ class RawDecodeRepository(private val app: GalleryApp) {
      * 调色矩阵与预览 GPU 渲染共用同一份参数，所见即所得。
      * @return null 表示成功；否则为失败原因（用于界面提示）。
      */
-    suspend fun exportJpeg(uriString: String, displayName: String, tone: ToneParams,
-        masks: List<MaskLayer> = emptyList(), geometry: PhotoGeometry = PhotoGeometry()): String? =
+    suspend fun exportJpeg(uriString: String, displayName: String, edits: PhotoEdits): String? =
         withContext(Dispatchers.IO) {
             try {
-                publishJpeg(uriString, displayName.substringBeforeLast('.'), PhotoEdits(tone, masks, geometry))
+                publishJpeg(uriString, displayName.substringBeforeLast('.'), edits)
                 null
             } catch (e: CancellationException) {
                 throw e
@@ -204,7 +200,7 @@ class RawDecodeRepository(private val app: GalleryApp) {
 
     private suspend fun publishJpeg(uriString: String, name: String, edits: PhotoEdits, dateTaken: Long? = null): Uri {
         val resolver = app.contentResolver
-        return withJpegBitmap(uriString, edits.tone, edits.masks, edits.geometry) { bitmap ->
+        return withJpegBitmap(uriString, edits) { bitmap ->
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, "$name.jpg")
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -235,33 +231,32 @@ class RawDecodeRepository(private val app: GalleryApp) {
     }
 
     /** Stage an edited JPEG for a read-only, one-time system sharing intent. */
-    suspend fun prepareSharedJpeg(uriString: String, displayName: String, tone: ToneParams,
-        masks: List<MaskLayer>, geometry: PhotoGeometry): Uri = withContext(Dispatchers.IO) {
-        val directory = File(app.cacheDir, "photo-shares")
-        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-        directory.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
-        val staged = File(directory, UUID.randomUUID().toString())
-        check(staged.mkdirs()) { "无法创建分享缓存" }
-        try {
-            val name = displayName.substringBeforeLast('.').replace('/', '_').replace('\\', '_')
-                .filterNot { it.isISOControl() }.take(55).trim('.').ifBlank { "Ruotu" }
-            val file = File(staged, "$name.jpg")
-            withJpegBitmap(uriString, tone, masks, geometry) { outBitmap ->
-                check(file.outputStream().buffered().use { out ->
-                    outBitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-                }) { "文件写入失败" }
+    suspend fun prepareSharedJpeg(uriString: String, displayName: String, edits: PhotoEdits): Uri =
+        withContext(Dispatchers.IO) {
+            val directory = File(app.cacheDir, "photo-shares")
+            val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+            directory.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+            val staged = File(directory, UUID.randomUUID().toString())
+            check(staged.mkdirs()) { "无法创建分享缓存" }
+            try {
+                val name = displayName.substringBeforeLast('.').replace('/', '_').replace('\\', '_')
+                    .filterNot { it.isISOControl() }.take(55).trim('.').ifBlank { "Ruotu" }
+                val file = File(staged, "$name.jpg")
+                withJpegBitmap(uriString, edits) { outBitmap ->
+                    check(file.outputStream().buffered().use { out ->
+                        outBitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    }) { "文件写入失败" }
+                }
+                FileProvider.getUriForFile(app, "${app.packageName}.photo-share", file)
+            } catch (e: Exception) {
+                staged.deleteRecursively()
+                throw e
             }
-            FileProvider.getUriForFile(app, "${app.packageName}.photo-share", file)
-        } catch (e: Exception) {
-            staged.deleteRecursively()
-            throw e
         }
-    }
 
-    private suspend fun <T> withJpegBitmap(uriString: String, tone: ToneParams, masks: List<MaskLayer>,
-        geometry: PhotoGeometry, write: (Bitmap) -> T): T {
+    private suspend fun <T> withJpegBitmap(uriString: String, edits: PhotoEdits, write: (Bitmap) -> T): T {
         val source = checkNotNull(decode(uriString)) { "图片解码失败" }
-        val frame = PhotoEdits(tone, masks, geometry).render(source)
+        val frame = edits.render(source, app.cubeLuts)
         try {
             return write(frame)
         } finally {

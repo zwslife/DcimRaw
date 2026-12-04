@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>DcimRaw · 滤镜设计稿</title>
+<link rel="stylesheet" href="prototype.css">
+<script src="prototype.js" defer></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-aperture" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M14 3.2l3 5.2M20.7 9h-6M18.7 18.1l-3-5.2M10 20.8l-3-5.2M3.3 15h6M5.3 5.9l3 5.2M9 7h6l3 5-3 5H9l-3-5z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10a5 5 0 0 1 0 10h-2"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 5 5 5-5 5m5-5H10a5 5 0 0 0 0 10h2"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M4 16.5 16.5 4M8 20.5 20.5 8M15 20.5l5.5-5.5"/></symbol>
+  <symbol id="i-compare" viewBox="0 0 24 24"><path d="M12 3v18M9 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4m6-14h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4"/></symbol>
+  <symbol id="i-off" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.4 14a8.7 8.7 0 0 1-10.4-10.4A8.7 8.7 0 1 0 20.4 14Z"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M9 5h10v10"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14 6 4 4M5 19l4-.8 10-10a2.8 2.8 0 0 0-4-4l-10 10L5 19Z"/></symbol>
+</svg>
+
+<header class="masthead">
+  <div class="brand"><span class="brand-mark"><svg><use href="#i-aperture"/></svg></span>DcimRaw</div>
+  <a class="spec-link" href="README.md">调研与交互规格 <svg><use href="#i-arrow"/></svg></a>
+</header>
+
+<main class="board">
+  <article class="intro">
+    <p class="eyebrow">移动端设计稿</p>
+    <h1>滤镜</h1>
+    <p class="lead">直接用当前照片试色，<br>再把强度调到刚好。</p>
+    <div class="intro-rule"></div>
+    <dl class="design-notes">
+      <div><dt><svg><use href="#i-menu"/></svg>从工具菜单进入</dt><dd>滤镜和光线、色彩共用编辑工作区。</dd></div>
+      <div><dt><svg><use href="#i-filter"/></svg>同一张图，直接比较</dt><dd>缩略图取自正在编辑的照片。换分类只改变可浏览的滤镜。</dd></div>
+      <div><dt><svg><use href="#i-compare"/></svg>按住看原图</dt><dd>松开立即回到当前效果。想去掉滤镜时，点「无滤镜」。</dd></div>
+    </dl>
+  </article>
+
+  <div class="phone-stage">
+    <section class="phone" id="phone" aria-label="DcimRaw 编辑器原型" data-theme="light">
+      <div class="statusbar" aria-hidden="true">
+        <span>9:41</span>
+        <span class="status-icons"><i class="cell"></i><i class="wifi"></i><i class="battery"></i></span>
+      </div>
+      <div class="editor-top" id="editor-top">
+        <button class="circle" id="cancel" aria-label="取消本次编辑"><svg><use href="#i-x"/></svg></button>
+        <div class="history">
+          <button id="undo" aria-label="撤销"><svg><use href="#i-undo"/></svg></button>
+          <button id="redo" aria-label="重做"><svg><use href="#i-redo"/></svg></button>
+        </div>
+        <button class="circle done" id="done" aria-label="完成"><svg><use href="#i-check"/></svg></button>
+      </div>
+      <div class="preview-top" id="preview-top" hidden><span>照片预览</span></div>
+      <div class="viewport">
+        <div class="photo" id="photo" role="img" aria-label="温室旁的红衣人像，滤镜示例照片">
+          <img class="photo-base" src="assets/greenhouse.jpg" alt="" draggable="false">
+          <img class="photo-grade" src="assets/greenhouse.jpg" alt="" draggable="false">
+        </div>
+        <span id="original-label" class="original-label" hidden>原图</span>
+        <button class="circle compare" id="compare" aria-label="按住查看原图"><svg><use href="#i-compare"/></svg></button>
+      </div>
+      <div id="editor-panel" class="panel">
+        <div class="panel-header">
+          <button class="tool-button" id="tool" aria-haspopup="true" aria-expanded="false" aria-controls="tool-menu">
+            <svg class="tool-icon"><use id="tool-icon" href="#i-filter"/></svg><span id="tool-name">滤镜</span><svg class="chevron"><use href="#i-chevron"/></svg>
+          </button>
+          <span class="panel-current" id="panel-current"></span>
+        </div>
+        <div id="filter-panel">
+          <div class="categories" id="categories" role="group" aria-label="筛选滤镜分类"></div>
+          <div class="shelf" id="shelf" role="group" aria-label="滤镜"></div>
+          <div class="strength field">
+            <label for="strength">强度</label>
+            <span class="range-shell"><input id="strength" type="range" min="0" max="100" value="70"></span>
+            <output id="strength-value" for="strength">70</output>
+          </div>
+        </div>
+        <div id="light-panel" hidden>
+          <div class="field exposure">
+            <label for="exposure">曝光</label>
+            <span class="range-shell"><input id="exposure" type="range" min="-2" max="2" step="0.1" value="0"></span>
+            <output id="exposure-value" for="exposure">0.0</output>
+          </div>
+        </div>
+        <div id="tool-menu" class="tool-menu" aria-label="编辑工具" hidden>
+          <div class="tools-grid">
+            <button data-tool="light"><svg><use href="#i-sun"/></svg>光线</button>
+            <button disabled>曲线</button>
+            <button disabled>色彩</button>
+            <button data-tool="filter"><svg><use href="#i-filter"/></svg>滤镜</button>
+            <button disabled>混色</button><button disabled>效果</button>
+            <button disabled>分级</button><button disabled>细节</button>
+            <button disabled>人像</button><button disabled>蒙版</button>
+            <button disabled>旋转裁切</button>
+          </div>
+        </div>
+      </div>
+      <div id="preview-panel" class="preview-panel" hidden>
+        <button type="button" id="edit"><svg><use href="#i-edit"/></svg>编辑</button>
+      </div>
+      <div class="system-nav" aria-hidden="true"><i></i></div>
+    </section>
+  </div>
+
+  <aside class="review" aria-label="审稿控制">
+    <div class="review-heading"><h2>交互状态</h2><button class="theme-control" id="theme-control" type="button" aria-label="切换深色外观" aria-pressed="false"><svg><use id="theme-icon" href="#i-moon"/></svg></button></div>
+    <div class="scene-list" role="group" aria-label="跳转到示例状态">
+      <button class="scene" data-scene="empty"><span><strong>未套用</strong><small>从无滤镜开始</small></span><svg><use href="#i-chevron"/></svg></button>
+      <button class="scene" data-scene="applied" aria-pressed="true"><span><strong>已套用</strong><small>柔光胶片 · 70</small></span><svg><use href="#i-chevron"/></svg></button>
+      <button class="scene" data-scene="menu"><span><strong>工具菜单</strong><small>从光线切换到滤镜</small></span><svg><use href="#i-chevron"/></svg></button>
+      <button class="scene" data-scene="compare"><span><strong>原图对比</strong><small>临时查看处理前照片</small></span><svg><use href="#i-chevron"/></svg></button>
+    </div>
+    <p class="review-hint">点选滤镜后拖动强度。可用顶栏撤销一步，或点完成返回照片预览。</p>
+  </aside>
+</main>
+</body>
+</html>

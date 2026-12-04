@@ -195,6 +195,7 @@ Java_com_dcimgallery_raw_core_raw_RawDecoder_decodeFd(
 
 // Shared native rendering for preview, full output and local adjustments.
 #include "tone_engine.h"
+#include "cube_lut.h"
 #include <cstring>
 #include <new>
 
@@ -379,6 +380,31 @@ Java_com_dcimgallery_raw_core_raw_RawDecoder_renderToneFull(
         renderImage(src.view(),dst.view(),d,analysis);
         return JNI_TRUE;
     }catch(const std::exception&){return JNI_FALSE;}
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_dcimgallery_raw_core_raw_RawDecoder_applyCubeLut(
+    JNIEnv* env, jclass, jobject bitmap, jint size, jfloatArray inputDomain,
+    jfloatArray rgb, jfloat strength) {
+    if (!bitmap || !inputDomain || !rgb || size < 2 || size > 65 || !std::isfinite(strength) ||
+        strength < 0.f || strength > 1.f || env->GetArrayLength(inputDomain) != 6 ||
+        env->GetArrayLength(rgb) != size * size * size * 3) return JNI_FALSE;
+    float domain[6];
+    env->GetFloatArrayRegion(inputDomain, 0, 6, domain);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    for (int channel = 0; channel < 3; ++channel) {
+        if (!std::isfinite(domain[channel]) || !std::isfinite(domain[channel + 3]) ||
+            domain[channel + 3] <= domain[channel]) return JNI_FALSE;
+    }
+    LockedBitmap image(env, bitmap);
+    if (!image.pixels) return JNI_FALSE;
+    jfloat* values = env->GetFloatArrayElements(rgb, nullptr);
+    if (!values) return JNI_FALSE;
+    bool rendered = true;
+    try { dcimraw_cube::apply(image.view(), size, domain, values, strength); }
+    catch (const std::exception&) { rendered = false; }
+    env->ReleaseFloatArrayElements(rgb, values, JNI_ABORT);
+    return rendered ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
