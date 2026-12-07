@@ -28,7 +28,7 @@ fun PermissionScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        StudioIcon(StudioSymbol.Images, modifier = Modifier.padding(bottom = 24.dp), tint = StudioColors.Accent)
+        StudioIcon(StudioSymbol.Images, modifier = Modifier.padding(bottom = 24.dp), tint = StudioColors.AccentText)
         Text("照片图库", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(20.dp))
         Text(
@@ -47,10 +47,10 @@ fun PermissionScreen(
         }
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = onPickDirectory) {
-            StudioIcon(StudioSymbol.FolderOpen)
-            Text("选择媒体目录", Modifier.padding(start = 10.dp))
+            StudioIcon(StudioSymbol.FolderOpen, tint = StudioColors.AccentText)
+            Text("选择媒体目录", Modifier.padding(start = 10.dp), color = StudioColors.AccentText)
         }
         Spacer(Modifier.height(12.dp))
-        androidx.compose.material3.TextButton(onClick = openPrivacy) { Text("隐私政策") }
+        androidx.compose.material3.TextButton(onClick = openPrivacy) { Text("隐私政策", color = StudioColors.AccentText) }
     }
 }

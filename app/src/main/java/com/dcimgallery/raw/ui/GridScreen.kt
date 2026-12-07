@@ -480,11 +480,11 @@ private fun GridCell(
         if (selecting) {
             Box(
                 Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp).shadow(1.dp, CircleShape)
-                    .background(if (chosen) Color(0xFF4B6076) else Color.Black.copy(alpha = .32f), CircleShape)
-                    .border(1.5.dp, Color.White.copy(alpha = if (chosen) .72f else 1f), CircleShape),
+                    .background(if (chosen) StudioColors.Accent else Color.Black.copy(alpha = .32f), CircleShape)
+                    .border(1.5.dp, if (chosen) StudioColors.Accent else Color.White, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                if (chosen) Icon(painterResource(StudioSymbol.Check.toolbarResource), null, Modifier.size(13.dp), tint = Color.White)
+                if (chosen) Icon(painterResource(StudioSymbol.Check.toolbarResource), null, Modifier.size(13.dp), tint = StudioColors.OnAccent)
             }
         }
     }

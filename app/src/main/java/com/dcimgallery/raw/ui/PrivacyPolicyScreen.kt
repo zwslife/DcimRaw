@@ -59,7 +59,7 @@ private fun PrivacyPolicyScreen(requestingConsent: Boolean, onClose: () -> Unit,
                 FloatingToolbarAction(StudioSymbol.ArrowLeft, "返回", onClose)
             }
             Text("隐私政策", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = StudioColors.Ink)
-            Text("若图", style = MaterialTheme.typography.labelMedium, color = StudioColors.Muted)
+            Text("糖水片", style = MaterialTheme.typography.labelMedium, color = StudioColors.Muted)
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
             if (!BuildConfig.PRIVACY_POLICY_READY) Text(

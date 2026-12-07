@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>品牌名与 Logo 方案评审</title>
+<style>
+  :root {
+    --bg: #09090b;
+    --card: #131419;
+    --line: rgba(255,255,255,0.1);
+    --ink: #f4f5f7;
+    --muted: #8a8f9a;
+    --accent: #ffe050;
+    --accent-ink: #141206;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 20px 16px 48px;
+    background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 520px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: 0.2px; }
+  .sub { font-size: 13px; color: var(--muted); margin: 0 0 18px; }
+  .name-bar {
+    background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+    padding: 12px; margin-bottom: 18px;
+  }
+  .name-bar-title { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill {
+    padding: 6px 13px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    background: rgba(255,255,255,0.06); color: var(--ink); border: 1px solid var(--line);
+    cursor: pointer; transition: all .15s;
+  }
+  .pill.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 20px;
+    padding: 16px; margin-bottom: 16px;
+  }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
+  .tag { font-size: 11px; font-weight: 700; color: var(--accent-ink); background: var(--accent); padding: 2px 8px; border-radius: 999px; }
+  .card-title { font-size: 16px; font-weight: 700; }
+  .hero {
+    width: 100%; aspect-ratio: 1; border-radius: 22px; overflow: hidden;
+    border: 1px solid var(--line); margin-bottom: 14px; background: #000;
+  }
+  .hero img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .desc { font-size: 13px; color: #c7cbd4; margin: 0 0 14px; }
+  .previews {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  }
+  .wall {
+    border-radius: 14px; padding: 14px 10px 10px;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+  }
+  .wall.dark { background: linear-gradient(145deg, #1b2230, #0d0f14); border: 1px solid rgba(255,255,255,0.08); }
+  .wall.light { background: linear-gradient(145deg, #eef2f7, #d5dde8); color: #16181d; }
+  .icon-row { display: flex; gap: 12px; align-items: center; }
+  .app-icon {
+    width: 56px; height: 56px; overflow: hidden;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.35);
+  }
+  .app-icon.squircle { border-radius: 15px; }
+  .app-icon.circle { border-radius: 50%; }
+  .app-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .app-label { font-size: 11.5px; font-weight: 500; margin-top: 2px; }
+  .wall-note { font-size: 10px; opacity: 0.65; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Logo & 应用名方案评审</h1>
+  <p class="sub">点击下方候选应用名，实时预览 3 套 Logo 在手机深/浅桌面上的真实效果</p>
+
+  <div class="name-bar">
+    <div class="name-bar-title">点击切换预览 4 字应用名（无 RAW 概念）</div>
+    <div class="pills" id="namePills">
+      <button class="pill active" data-name="浮光暗房">浮光暗房 (推荐)</button>
+      <button class="pill" data-name="金色暗房">金色暗房</button>
+      <button class="pill" data-name="拾光相册">拾光相册</button>
+      <button class="pill" data-name="落日胶片">落日胶片</button>
+      <button class="pill" data-name="泊光影像">泊光影像</button>
+      <button class="pill" data-name="棱镜暗房">棱镜暗房</button>
+      <button class="pill" data-name="帧光相册">帧光相册</button>
+      <button class="pill" data-name="流光相册">流光相册</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div class="card-title">方案 A · 光学金芯光圈</div>
+      <span class="tag">经典相机质感</span>
+    </div>
+    <div class="hero"><img src="logo-a.jpg" alt="方案 A 光学金芯光圈" /></div>
+    <p class="desc">暗房黑底 + 拉丝金属六瓣光学光圈 + 像素金光核。专业摄影器材气质最强，与暗房修图工具属性天然契合。</p>
+    <div class="previews">
+      <div class="wall dark">
+        <div class="icon-row">
+          <div class="app-icon squircle"><img src="logo-a.jpg" /></div>
+          <div class="app-icon circle"><img src="logo-a.jpg" /></div>
+        </div>
+        <div class="app-label js-name">浮光暗房</div>
+        <div class="wall-note">深色壁纸效果</div>
+      </div>
+      <div class="wall light">
+        <div class="icon-row">
+          <div class="app-icon squircle"><img src="logo-a.jpg" /></div>
+          <div class="app-icon circle"><img src="logo-a.jpg" /></div>
+        </div>
+        <div class="app-label js-name">浮光暗房</div>
+        <div class="wall-note">浅色壁纸效果</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div class="card-title">方案 B · 黄金棱镜取景框</div>
+      <span class="tag">强烈推荐 · 极高辨识度</span>
+    </div>
+    <div class="hero"><img src="logo-b.jpg" alt="方案 B 黄金棱镜取景框" /></div>
+    <p class="desc">极简纯白取景四角 + 中央像素金对焦点 + 右下角斜切黄金棱镜光束。48dp 小尺寸下辨识度最高，最贴合当前像素金暗房 UI。</p>
+    <div class="previews">
+      <div class="wall dark">
+        <div class="icon-row">
+          <div class="app-icon squircle"><img src="logo-b.jpg" /></div>
+          <div class="app-icon circle"><img src="logo-b.jpg" /></div>
+        </div>
+        <div class="app-label js-name">浮光暗房</div>
+        <div class="wall-note">深色壁纸效果</div>
+      </div>
+      <div class="wall light">
+        <div class="icon-row">
+          <div class="app-icon squircle"><img src="logo-b.jpg" /></div>
+          <div class="app-icon circle"><img src="logo-b.jpg" /></div>
+        </div>
+        <div class="app-label js-name">浮光暗房</div>
+        <div class="wall-note">浅色壁纸效果</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div class="card-title">方案 C · 金日叠帧相册</div>
+      <span class="tag">温暖胶片画册感</span>
+    </div>
+    <div class="hero"><img src="logo-c.jpg?v=2" alt="方案 C 金日叠帧相册" /></div>
+    <p class="desc">暗房黑底 + 双层微倾相框（雾灰玻璃底帧 + 纯白拍立得前帧）+ 暖金落日地平线。兼具相册浏览、快删选片与胶片滤镜的温暖氛围，零文字零技术感。</p>
+    <div class="previews">
+      <div class="wall dark">
+        <div class="icon-row">
+          <div class="app-icon squircle"><img src="logo-c.jpg?v=2" /></div>
+          <div class="app-icon circle"><img src="logo-c.jpg?v=2" /></div>
+        </div>
+        <div class="app-label js-name">浮光暗房</div>
+        <div class="wall-note">深色壁纸效果</div>
+      </div>
+      <div class="wall light">
+        <div class="icon-row">
+          <div class="app-icon squircle"><img src="logo-c.jpg?v=2" /></div>
+          <div class="app-icon circle"><img src="logo-c.jpg?v=2" /></div>
+        </div>
+        <div class="app-label js-name">浮光暗房</div>
+        <div class="wall-note">浅色壁纸效果</div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  document.getElementById('namePills').addEventListener('click', (e) => {
+    const btn = e.target.closest('.pill');
+    if (!btn) return;
+    document.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    const name = btn.dataset.name;
+    document.querySelectorAll('.js-name').forEach(el => el.textContent = name);
+  });
+</script>
+</body>
+</html>

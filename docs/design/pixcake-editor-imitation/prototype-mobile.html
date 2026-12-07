@@ -1,0 +1,2561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#09090b" />
+<title>DcimRaw · 像素蛋糕风格编辑交互稿 v2</title>
+<style>
+  :root {
+    --bg: #09090b;
+    --panel: #111215;
+    --dock: #0d0e11;
+    --float-bg: rgba(18, 19, 23, 0.84);
+    --ink: #f4f5f7;
+    --muted: #8a8f9a;
+    --hair: rgba(255, 255, 255, 0.09);
+    --hair-strong: rgba(255, 255, 255, 0.16);
+    --accent: #ffe050;
+    --accent-dim: rgba(255, 224, 80, 0.17);
+    --accent-ink: #141206;
+    --danger: #ff6b70;
+    --sat: env(safe-area-inset-top, 0px);
+    --sab: env(safe-area-inset-bottom, 0px);
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  }
+  [data-theme="ink-teal"] {
+    --accent: #6cd4b0;
+    --accent-dim: rgba(108, 212, 176, 0.17);
+    --accent-ink: #071912;
+  }
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; height: 100dvh;
+    overflow: hidden; overscroll-behavior: none;
+    background: #000; color: var(--ink); font-family: var(--font);
+    font-size: 13px; line-height: 1.35;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  button:disabled { opacity: 0.28; cursor: default; }
+
+  .app {
+    width: 100%; height: 100%; height: 100dvh;
+    margin: 0 auto; background: var(--bg);
+    position: relative; overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  @media (min-width: 540px) {
+    body { display: flex; align-items: center; justify-content: center; background: #050608; }
+    .app {
+      width: 412px; height: min(880px, 96dvh);
+      border-radius: 36px; border: 1px solid rgba(255,255,255,0.14);
+      box-shadow: 0 24px 80px rgba(0,0,0,0.75);
+    }
+  }
+
+  /* ====== Layer 1: Top Toolbar ====== */
+  .top-bar {
+    padding: calc(var(--sat) + 4px) 12px 4px;
+    min-height: calc(50px + var(--sat));
+    display: flex; align-items: center; justify-content: space-between;
+    position: relative; z-index: 30; flex-shrink: 0;
+    background: linear-gradient(to bottom, rgba(9,9,11,0.92), rgba(9,9,11,0));
+    transition: opacity .22s ease, transform .22s ease;
+  }
+  .top-bar.hidden-chrome { opacity: 0; transform: translateY(-12px); pointer-events: none; }
+  .tb-group { display: flex; align-items: center; gap: 4px; }
+  .tb-icon {
+    width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+    color: var(--ink); transition: background .15s, transform .1s;
+  }
+  .tb-icon:active:not(:disabled) { transform: scale(0.9); background: rgba(255,255,255,0.1); }
+  .tb-icon svg { width: 20px; height: 20px; stroke-width: 1.85; }
+  .tb-pill {
+    height: 30px; padding: 0 14px; border-radius: 999px;
+    font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;
+    transition: transform .1s;
+  }
+  .tb-pill:active:not(:disabled) { transform: scale(0.94); }
+  .tb-pill.primary { background: var(--accent); color: var(--accent-ink); }
+  .tb-pill.ghost { background: rgba(255,255,255,0.11); color: var(--ink); }
+  .tb-room-title {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    font-size: 14px; font-weight: 600; color: var(--ink);
+    display: flex; flex-direction: column; align-items: center; pointer-events: none;
+  }
+  .tb-room-title small { font-size: 10.5px; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+
+  /* ====== Layer 2: Photo Canvas Stage ====== */
+  .canvas-stage {
+    position: relative; flex: 1; min-height: 0; width: 100%;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+    touch-action: none;
+  }
+  .canvas-transform {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    transform-origin: center center; transition: transform .2s var(--ease);
+    will-change: transform;
+  }
+  .canvas-transform.no-anim { transition: none; }
+  #photoCanvas {
+    display: block; max-width: calc(100vw - 16px); max-height: 100%;
+    border-radius: 2px; box-shadow: 0 8px 32px rgba(0,0,0,0.65); background: #141518;
+    object-fit: contain;
+  }
+  @media (min-width: 540px) { #photoCanvas { max-width: 392px; } }
+  .badge-float-top {
+    position: absolute; top: 8px; left: 14px; z-index: 22;
+    display: flex; align-items: center; gap: 6px; pointer-events: none;
+  }
+  .status-pill {
+    padding: 4px 10px; border-radius: 999px;
+    background: rgba(14,15,18,0.78); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--hair); font-size: 11px; color: var(--ink); font-weight: 500;
+    opacity: 0; transform: translateY(-4px); transition: opacity .16s, transform .16s;
+  }
+  .status-pill.show { opacity: 1; transform: translateY(0); }
+  .status-pill.accent { border-color: var(--accent); color: var(--accent); }
+
+  .hist-box {
+    position: absolute; top: 8px; right: 14px; z-index: 22;
+    width: 118px; height: 54px; border-radius: 10px; padding: 5px;
+    background: rgba(12,13,16,0.78); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--hair); display: none;
+  }
+  .hist-box.show { display: block; }
+  #histCanvas { width: 100%; height: 100%; display: block; }
+
+  /* Crop overlay */
+  .crop-overlay { position: absolute; inset: 0; pointer-events: none; display: none; z-index: 15; }
+  .crop-overlay.show { display: block; }
+  .crop-box {
+    position: absolute; border: 1.5px solid #fff;
+    box-shadow: 0 0 0 9999px rgba(0,0,0,0.58);
+    transition: left .18s, top .18s, width .18s, height .18s;
+  }
+  .crop-grid-h1, .crop-grid-h2, .crop-grid-v1, .crop-grid-v2 { position: absolute; background: rgba(255,255,255,0.34); }
+  .crop-grid-h1 { left: 0; right: 0; top: 33.33%; height: 0.75px; }
+  .crop-grid-h2 { left: 0; right: 0; top: 66.66%; height: 0.75px; }
+  .crop-grid-v1 { top: 0; bottom: 0; left: 33.33%; width: 0.75px; }
+  .crop-grid-v2 { top: 0; bottom: 0; left: 66.66%; width: 0.75px; }
+  .crop-corner { position: absolute; width: 15px; height: 15px; border-color: #fff; border-style: solid; }
+  .crop-corner.tl { top: -2px; left: -2px; border-width: 3px 0 0 3px; }
+  .crop-corner.tr { top: -2px; right: -2px; border-width: 3px 3px 0 0; }
+  .crop-corner.bl { bottom: -2px; left: -2px; border-width: 0 0 3px 3px; }
+  .crop-corner.br { bottom: -2px; right: -2px; border-width: 0 3px 3px 0; }
+
+  /* Interactive Mask Gizmo Overlay (Radial / Linear / Brush) */
+  .mask-gizmo { position: absolute; inset: 0; display: none; z-index: 16; touch-action: none; }
+  .mask-gizmo.show { display: block; }
+  .mask-gizmo svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .mask-hint-banner {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 23;
+    padding: 5px 12px; border-radius: 999px;
+    background: rgba(16, 18, 22, 0.84); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--accent); color: var(--accent); font-size: 11.5px; font-weight: 500;
+    white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .2s;
+  }
+  .mask-hint-banner.show { opacity: 1; }
+  .scope-pill-tag {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+    background: var(--accent-dim); color: var(--accent); font-size: 10.5px; font-weight: 600;
+    margin-bottom: 2px;
+  }
+
+  /* ====== Bottom Stack (Context + Floating Deck + 2-Slot Animated Nav) ====== */
+  .bottom-stack {
+    position: relative; z-index: 25; flex-shrink: 0; width: 100%;
+    transition: opacity .22s ease, transform .22s ease;
+  }
+  .bottom-stack.hidden-chrome { opacity: 0; transform: translateY(24px); pointer-events: none; }
+
+  /* Layer 3: Contextual Floating Bar */
+  .context-bar {
+    position: absolute; left: 0; right: 0; bottom: 100%;
+    padding: 0 12px 10px; display: flex; align-items: center; justify-content: space-between;
+    pointer-events: none; transition: opacity .18s ease, transform .18s ease;
+  }
+  .context-bar.gesture-hidden { opacity: 0; transform: translateY(8px); }
+  .ctx-left, .ctx-right { display: flex; align-items: center; gap: 7px; pointer-events: auto; }
+  .ctx-capsule {
+    height: 34px; padding: 0 12px; border-radius: 999px;
+    background: var(--float-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--hair-strong); color: var(--ink);
+    display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 500;
+    transition: border-color .15s, background .15s, transform .1s;
+  }
+  .ctx-capsule:active { transform: scale(0.94); }
+  .ctx-capsule.active-mask { border-color: var(--accent); color: var(--accent); background: rgba(18, 28, 24, 0.88); }
+  .ctx-capsule svg { width: 14px; height: 14px; }
+  .ctx-badge {
+    min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px;
+    background: var(--accent); color: var(--accent-ink); font-size: 10px; font-weight: 700;
+    display: inline-grid; place-items: center;
+  }
+  .ctx-icon-btn {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: var(--float-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--hair-strong); color: var(--ink);
+    display: grid; place-items: center; transition: transform .1s, border-color .15s, color .15s;
+  }
+  .ctx-icon-btn.compare-btn { width: 42px; height: 42px; }
+  .ctx-icon-btn:active, .ctx-icon-btn.pressed { transform: scale(0.91); border-color: var(--accent); color: var(--accent); }
+  .ctx-icon-btn svg { width: 17px; height: 17px; }
+
+  /* Layer 4: Floating Translucent Parameter Deck */
+  .floating-deck {
+    background: var(--float-bg); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border-top: 1px solid var(--hair);
+    padding: 6px 14px 8px; position: relative;
+    transition: opacity .34s var(--ease), transform .34s var(--ease);
+  }
+  .floating-deck.gesture-hidden { opacity: 0; transform: translateY(16px); pointer-events: none; }
+  .floating-deck.empty { display: none; }
+  .floating-deck.anim-enter { animation: deckIn .46s var(--ease) .04s both; }
+  .floating-deck.anim-swap { animation: deckSwap .36s var(--ease) .03s both; }
+  @keyframes deckIn { from { opacity: 0; transform: translateY(34px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+  @keyframes deckSwap { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* Single-row RangeSeekBar */
+  .px-slider-row { height: 46px; display: flex; align-items: center; gap: 10px; position: relative; }
+  .px-slider-label {
+    width: 58px; font-size: 12.5px; font-weight: 500; color: var(--ink); flex-shrink: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .px-slider-track-wrap { flex: 1; height: 44px; position: relative; display: flex; align-items: center; touch-action: none; }
+  .px-slider-track { width: 100%; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.2); position: relative; }
+  .px-slider-fill { position: absolute; top: 0; bottom: 0; border-radius: 99px; background: var(--accent); pointer-events: none; }
+  .px-slider-zero {
+    position: absolute; top: -3px; width: 1.5px; height: 10px; background: rgba(255,255,255,0.5);
+    transform: translateX(-50%); pointer-events: none; border-radius: 1px;
+  }
+  .px-slider-thumb {
+    position: absolute; top: 50%; width: 20px; height: 20px; border-radius: 50%;
+    background: #fff; border: 2px solid rgba(0,0,0,0.3);
+    box-shadow: 0 2px 9px rgba(0,0,0,0.5); transform: translate(-50%, -50%);
+    transition: transform .1s ease, border-color .15s; pointer-events: none;
+  }
+  .px-slider-track-wrap.dragging .px-slider-thumb { transform: translate(-50%, -50%) scale(1.22); border-color: var(--accent); }
+  .px-slider-bubble {
+    position: absolute; bottom: 42px; transform: translateX(-50%) scale(0.9);
+    padding: 4px 10px; border-radius: 8px; background: #1e2026; border: 1px solid var(--hair-strong);
+    color: var(--accent); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
+    opacity: 0; pointer-events: none; transition: opacity .12s, transform .12s; white-space: nowrap;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.55);
+  }
+  .px-slider-track-wrap.dragging .px-slider-bubble { opacity: 1; transform: translateX(-50%) scale(1); }
+  .px-slider-val {
+    width: 42px; height: 36px; display: flex; align-items: center; justify-content: flex-end;
+    font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--muted); flex-shrink: 0;
+  }
+  .px-slider-val.changed { color: var(--accent); font-weight: 600; }
+  .px-expand-btn {
+    width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
+    color: var(--muted); background: rgba(255,255,255,0.07); flex-shrink: 0;
+    transition: transform .18s, color .15s, background .15s;
+  }
+  .px-expand-btn.open { transform: rotate(180deg); color: var(--accent); background: var(--accent-dim); }
+  .px-expand-btn svg { width: 15px; height: 15px; }
+
+  .sub-sliders-bubble {
+    margin-bottom: 6px; padding: 6px 10px; border-radius: 14px;
+    background: rgba(28, 30, 36, 0.96); border: 1px solid var(--hair-strong);
+    animation: fadeUp .16s var(--ease);
+  }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+  .reset-guide {
+    position: absolute; top: -40px; left: 50%; transform: translateX(-50%);
+    background: #23262e; color: #fff; border: 1px solid var(--hair-strong);
+    padding: 6px 12px; border-radius: 10px; font-size: 11.5px; white-space: nowrap;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.55); z-index: 40;
+    display: flex; align-items: center; gap: 8px; animation: fadeUp .2s ease;
+  }
+  .reset-guide::after {
+    content: ""; position: absolute; bottom: -5px; left: 50%; width: 9px; height: 9px;
+    background: #23262e; border-right: 1px solid var(--hair-strong); border-bottom: 1px solid var(--hair-strong);
+    transform: translateX(-50%) rotate(45deg);
+  }
+
+  /* Curve & Ruler */
+  .curve-deck { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0 2px; }
+  .curve-canvas-wrap {
+    width: min(230px, 58vw); height: min(230px, 58vw); border-radius: 10px; overflow: hidden;
+    border: 1px solid var(--hair-strong); background: #0c0d10; position: relative; touch-action: none;
+  }
+  #curveCanvas { width: 100%; height: 100%; display: block; }
+  .curve-footer {
+    width: min(230px, 58vw); height: 24px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  .curve-footer button { font-size: 12px; color: var(--accent); padding: 2px 6px; font-weight: 500; }
+
+  .ruler-deck { padding: 2px 0 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .ruler-readout { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); padding: 2px 10px; }
+  .ruler-readout.changed { color: var(--accent); }
+  .ruler-wrap {
+    width: 100%; height: 46px; position: relative; overflow: hidden; touch-action: none;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent);
+    mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent);
+  }
+  #rulerCanvas { width: 100%; height: 100%; display: block; }
+
+  /* ====== Layer 5: Upper Strip (Shows Level 2 in Root, OR Level 3 in Drilled-Down!) ====== */
+  .upper-strip {
+    background: var(--panel); border-top: 1px solid var(--hair);
+    min-height: 80px; overflow: hidden; position: relative;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  .upper-strip.empty { display: none; }
+  .upper-strip-inner { width: 100%; will-change: transform, opacity; }
+  /* Pronounced Vertical Drill-in / Drill-out / Tab-Switch Animations */
+  .anim-drill-in { animation: drillInUpper .44s var(--ease) both; }
+  .anim-drill-out { animation: drillOutUpper .42s var(--ease) both; }
+  .anim-tab-swap { animation: tabSwapVertical .34s var(--ease) both; }
+  @keyframes drillInUpper {
+    from { opacity: 0; transform: translateY(42px) scale(0.96); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes drillOutUpper {
+    from { opacity: 0; transform: translateY(-34px) scale(0.96); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes tabSwapVertical {
+    from { opacity: 0; transform: translateY(24px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .icon-row {
+    display: flex; align-items: center; overflow-x: auto; padding: 6px 10px 4px; gap: 3px;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .icon-row.centered { justify-content: space-around; padding: 6px 8px 4px; }
+  .icon-row::-webkit-scrollbar { display: none; }
+  .fn-item {
+    width: 68px; height: 68px; flex-shrink: 0; border-radius: 13px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    color: var(--muted); position: relative; transition: color .15s, background .15s, transform .1s;
+  }
+  .fn-item:active { transform: scale(0.92); }
+  .fn-item.active { color: var(--ink); background: rgba(255,255,255,0.065); }
+  .fn-item.active .fn-icon { color: var(--accent); }
+  .fn-item.locked { opacity: 0.34; }
+  /* Small chevron badge on drillable Level-2 items so user feels depth */
+  .fn-drill-hint {
+    position: absolute; top: 7px; right: 8px; font-size: 9px; color: var(--muted); opacity: 0.55;
+  }
+  .fn-icon { width: 26px; height: 26px; display: grid; place-items: center; }
+  .fn-icon svg { width: 21px; height: 21px; stroke-width: 1.75; }
+  .fn-title { font-size: 11.5px; line-height: 14px; white-space: nowrap; }
+  .edited-dot {
+    width: 4px; height: 4px; border-radius: 50%; background: var(--accent);
+    opacity: 0; transform: scale(0.4); transition: opacity .15s, transform .15s;
+  }
+  .edited-dot.on { opacity: 1; transform: scale(1); }
+
+  /* HSL Swatches + Sub-tabs */
+  .swatch-strip { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px 6px; gap: 4px; }
+  .swatch-btn { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; position: relative; }
+  .swatch-btn:active { transform: scale(0.9); }
+  .swatch-dot {
+    width: 24px; height: 24px; border-radius: 50%; position: relative; display: grid; place-items: center;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.22); transition: transform .15s, box-shadow .15s;
+  }
+  .swatch-btn.active .swatch-dot { transform: scale(1.16); box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px #fff; }
+  .swatch-btn.edited::after { content: ""; position: absolute; bottom: 0; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+  .swatch-check { width: 12px; height: 12px; color: #fff; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.65)); display: none; }
+  .swatch-btn.active .swatch-check { display: block; }
+  .seg-pills { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px 8px; }
+  .seg-pill {
+    height: 28px; padding: 0 14px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    color: var(--muted); background: rgba(255,255,255,0.06); transition: all .15s;
+  }
+  .seg-pill.active { background: var(--accent-dim); color: var(--accent); font-weight: 600; }
+
+  /* Filter strip */
+  .filter-cats { display: flex; align-items: center; gap: 6px; padding: 8px 14px 6px; overflow-x: auto; scrollbar-width: none; }
+  .filter-cats::-webkit-scrollbar { display: none; }
+  .filter-cards { display: flex; align-items: center; gap: 8px; padding: 2px 14px 10px; overflow-x: auto; scrollbar-width: none; }
+  .filter-cards::-webkit-scrollbar { display: none; }
+  .filter-card { width: 58px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .filter-thumb {
+    width: 56px; height: 56px; border-radius: 10px; overflow: hidden;
+    border: 2px solid transparent; background: #1d1f25; display: grid; place-items: center;
+  }
+  .filter-card:active .filter-thumb { transform: scale(0.94); }
+  .filter-card.active .filter-thumb { border-color: var(--accent); }
+  .filter-thumb canvas { width: 100%; height: 100%; display: block; }
+  .filter-name { font-size: 10.5px; color: var(--muted); white-space: nowrap; max-width: 58px; overflow: hidden; text-overflow: ellipsis; }
+  .filter-card.active .filter-name { color: var(--accent); font-weight: 600; }
+
+  /* Crop strip */
+  .crop-actions-row { display: flex; align-items: center; gap: 6px; padding: 6px 12px 10px; overflow-x: auto; scrollbar-width: none; }
+  .crop-actions-row::-webkit-scrollbar { display: none; }
+  .ratio-card {
+    width: 52px; height: 56px; flex-shrink: 0; border-radius: 10px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    color: var(--muted); background: rgba(255,255,255,0.045); border: 1px solid transparent;
+  }
+  .ratio-card.active { color: var(--accent); background: var(--accent-dim); border-color: rgba(108,212,176,0.45); }
+  .ratio-box { border: 1.5px solid currentColor; border-radius: 2px; }
+  .ratio-card span { font-size: 10.5px; font-weight: 500; }
+  .crop-divider { width: 1px; height: 30px; background: var(--hair); flex-shrink: 0; margin: 0 3px; }
+
+  /* ====== Layer 6: Bottom Bar (Dynamically Morphs: Root Level-1 Dock <-> Drilled Level-2 Bar with × & ✓!) ====== */
+  .bottom-bar-shell {
+    background: var(--dock); border-top: 1px solid var(--hair);
+    padding: 4px 6px calc(var(--sab) + 6px);
+    min-height: calc(56px + var(--sab));
+    position: relative; overflow: hidden;
+    display: flex; align-items: center;
+  }
+  .bottom-bar-layer {
+    width: 100%; display: flex; align-items: center;
+  }
+  /* Root Level 1: 5 clean equal-width tabs (滤镜 / 调色 / 构图 / 效果 / 人像) */
+  .root-dock {
+    width: 100%; display: grid; grid-template-columns: repeat(5, 1fr); align-items: center;
+  }
+  .root-dock.anim-enter { animation: rootDockIn .42s var(--ease) both; }
+  @keyframes rootDockIn {
+    from { opacity: 0; transform: translateY(34px) scale(0.96); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .dock-tab {
+    height: 46px; border-radius: 10px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    font-size: 13px; font-weight: 500; color: var(--muted); position: relative;
+    transition: color .15s, transform .1s;
+  }
+  .dock-tab:active { transform: scale(0.93); }
+  .dock-tab.active { color: var(--ink); font-weight: 600; }
+  .dock-tab.locked { opacity: 0.34; }
+
+  /* Drilled Bottom Bar (PixCake EditPanelBottomBarView: [×] | [Active-Level Tabs] | [✓]) */
+  .sub-bottom-bar {
+    width: 100%; display: flex; align-items: center; gap: 4px;
+  }
+  .sub-bottom-bar.anim-drop-in { animation: subBarDropIn .42s var(--ease) both; }
+  .sub-bottom-bar.anim-rise-out { animation: rootDockIn .40s var(--ease) both; }
+  @keyframes subBarDropIn {
+    from { opacity: 0; transform: translateY(-34px) scale(0.95); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .sub-action-btn {
+    width: 44px; height: 44px; flex-shrink: 0; border-radius: 12px;
+    display: grid; place-items: center; color: var(--ink);
+    transition: background .15s, transform .1s, color .15s;
+  }
+  .sub-action-btn:active { transform: scale(0.88); background: rgba(255,255,255,0.08); }
+  .sub-action-btn.confirm { color: var(--accent); }
+  .sub-action-btn svg { width: 20px; height: 20px; stroke-width: 2.2; }
+  .sub-bar-divider { width: 1px; height: 18px; background: var(--hair-strong); flex-shrink: 0; }
+  .sub-tabs-scroll {
+    flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-around;
+    overflow-x: auto; gap: 2px; padding: 0 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .sub-tabs-scroll::-webkit-scrollbar { display: none; }
+  .sub-tab-btn {
+    height: 42px; padding: 0 11px; flex-shrink: 0; border-radius: 10px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    font-size: 12.5px; font-weight: 500; color: var(--muted); transition: color .15s, background .15s;
+  }
+  .sub-tab-btn.active { color: var(--ink); font-weight: 600; background: rgba(255,255,255,0.06); }
+  .sub-tab-btn.locked { opacity: 0.34; }
+
+  /* Popups & Drawers */
+  .popup-backdrop { position: absolute; inset: 0; z-index: 45; display: none; background: rgba(0,0,0,0.34); }
+  .popup-backdrop.show { display: block; }
+  .mask-popup {
+    position: absolute; left: 12px; bottom: calc(204px + var(--sab)); width: 244px; z-index: 46;
+    background: #1b1d22; border: 1px solid var(--hair-strong); border-radius: 16px;
+    box-shadow: 0 18px 48px rgba(0,0,0,0.75); overflow: hidden; display: none; animation: fadeUp .16s ease;
+  }
+  .mask-popup.show { display: block; }
+  .mask-popup-list { max-height: 240px; overflow-y: auto; padding: 6px; }
+  .mask-sec-title { font-size: 10.5px; color: var(--muted); padding: 6px 8px 4px; }
+  .mask-row { display: flex; align-items: center; gap: 9px; padding: 8px; border-radius: 10px; }
+  .mask-row.selected { background: var(--accent-dim); }
+  .mask-thumb { width: 32px; height: 32px; border-radius: 8px; background: #262932; flex-shrink: 0; border: 1px solid var(--hair); display: grid; place-items: center; }
+  .mask-meta { flex: 1; min-width: 0; }
+  .mask-meta strong { display: block; font-size: 12.5px; font-weight: 500; color: var(--ink); }
+  .mask-meta small { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mask-mini-btn { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; color: var(--muted); }
+  .mask-mini-btn.danger { color: var(--danger); }
+  .mask-add-footer { border-top: 1px solid var(--hair); padding: 8px; background: #16181d; }
+  .mask-add-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .mask-add-btn {
+    height: 36px; border-radius: 9px; background: rgba(255,255,255,0.07); color: var(--ink);
+    font-size: 12px; font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 5px;
+  }
+  .mask-add-btn:active { background: var(--accent-dim); color: var(--accent); }
+
+  .top-popover {
+    position: absolute; top: calc(var(--sat) + 56px); right: 12px; width: 204px; z-index: 48;
+    background: #1b1d22; border: 1px solid var(--hair-strong); border-radius: 16px;
+    padding: 6px; box-shadow: 0 18px 46px rgba(0,0,0,0.75); display: none; animation: fadeUp .14s ease;
+  }
+  .top-popover.show { display: block; }
+  .pop-sep { height: 1px; background: var(--hair); margin: 4px 6px; }
+  .pop-item {
+    width: 100%; height: 42px; padding: 0 11px; border-radius: 10px;
+    display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--ink); text-align: left;
+  }
+  .pop-item:active:not(:disabled) { background: rgba(255,255,255,0.08); }
+  .pop-item.danger { color: var(--danger); }
+  .pop-tag { font-size: 11px; color: var(--accent); }
+
+  .history-drawer {
+    position: absolute; left: 0; right: 0; bottom: 0; height: min(340px, 50dvh); z-index: 48;
+    background: rgba(20, 22, 26, 0.96); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    border-top: 1px solid var(--hair-strong); border-radius: 20px 20px 0 0;
+    padding-bottom: var(--sab); display: none; flex-direction: column; animation: fadeUp .18s ease;
+  }
+  .history-drawer.show { display: flex; }
+  .history-head { height: 48px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--hair); font-weight: 600; font-size: 14px; }
+  .history-list { flex: 1; overflow-y: auto; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; }
+  .hist-item { height: 40px; padding: 0 12px; border-radius: 10px; display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--muted); }
+  .hist-item.current { background: var(--accent-dim); color: var(--accent); font-weight: 600; }
+
+  .toast {
+    position: absolute; top: calc(var(--sat) + 60px); left: 50%; transform: translateX(-50%) translateY(-8px);
+    background: rgba(22, 24, 29, 0.94); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--hair-strong); color: var(--ink);
+    padding: 8px 16px; border-radius: 999px; font-size: 12.5px; z-index: 60;
+    opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; white-space: nowrap;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div class="app" id="appRoot">
+  <input type="file" id="fileInput" accept="image/*" style="display:none" />
+
+  <!-- Layer 1: Top Toolbar -->
+  <div class="top-bar" id="topBar">
+    <div class="tb-group" id="tbNormalLeft">
+      <button class="tb-icon" id="btnPickPhoto" title="从手机相册选图">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.6" fill="currentColor" stroke="none"/><path d="m21 15-4.5-4.5a1.5 1.5 0 0 0-2.1 0L6 19"/></svg>
+      </button>
+    </div>
+    <div class="tb-group" id="tbNormalRight">
+      <button class="tb-icon" id="btnUndo" title="撤回" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      </button>
+      <button class="tb-icon" id="btnRedo" title="重做" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+      </button>
+      <button class="tb-icon" id="btnHistory" title="历史记录">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+      </button>
+      <button class="tb-icon" id="btnMore" title="更多设置与样片">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/><circle cx="5" cy="12" r="1.5" fill="currentColor"/></svg>
+      </button>
+      <button class="tb-pill primary" id="btnDone">完成</button>
+    </div>
+
+    <!-- Mask Range Room Topbar -->
+    <div class="tb-group" id="tbRoomLeft" style="display:none">
+      <button class="tb-icon" id="btnRoomCancel" title="取消">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="tb-room-title" id="tbRoomTitle" style="display:none">
+      <span id="roomTitleMain">蒙版范围</span>
+      <small id="roomTitleSub">红膜指示作用区</small>
+    </div>
+    <div class="tb-group" id="tbRoomRight" style="display:none">
+      <button class="tb-pill ghost" id="btnRoomReset">还原</button>
+      <button class="tb-pill primary" id="btnRoomConfirm">确定</button>
+    </div>
+  </div>
+
+  <!-- Layer 2: Photo Canvas Stage -->
+  <div class="canvas-stage" id="canvasStage">
+    <div class="badge-float-top">
+      <div class="status-pill" id="comparePill">原图对比</div>
+      <div class="status-pill accent" id="zoomPill">100%</div>
+      <div class="status-pill" id="cropSizePill">4000 × 5037</div>
+    </div>
+    <div class="mask-hint-banner" id="maskHintBanner">直接在照片上涂抹或拖动控制点</div>
+    <div class="hist-box" id="histBox"><canvas id="histCanvas" width="110" height="44"></canvas></div>
+
+    <div class="canvas-transform" id="canvasTransform">
+      <canvas id="photoCanvas" width="540" height="680"></canvas>
+      <div class="mask-gizmo" id="maskGizmo"></div>
+      <div class="crop-overlay" id="cropOverlay">
+        <div class="crop-box" id="cropBox">
+          <div class="crop-grid-h1"></div><div class="crop-grid-h2"></div>
+          <div class="crop-grid-v1"></div><div class="crop-grid-v2"></div>
+          <div class="crop-corner tl"></div><div class="crop-corner tr"></div>
+          <div class="crop-corner bl"></div><div class="crop-corner br"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Layers 3 + 4 + 5 + 6 -->
+  <div class="bottom-stack" id="bottomStack">
+    <!-- Layer 3: Contextual Floating Bar -->
+    <div class="context-bar" id="contextBar">
+      <div class="ctx-left" id="ctxLeft"></div>
+      <div class="ctx-right">
+        <button class="ctx-icon-btn" id="btnHistToggle" title="实时直方图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V14"/><path d="M9 20V8"/><path d="M14 20V4"/><path d="M19 20V11"/></svg>
+        </button>
+        <button class="ctx-icon-btn compare-btn" id="btnCompare" title="按住对比原图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18"/><path d="M5 7h4v10H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><path d="M15 7h4a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-4"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Layer 4: Floating Translucent Parameter Deck -->
+    <div class="floating-deck empty" id="floatingDeck"></div>
+
+    <!-- Layer 5: Upper Tab/Icon Strip (Root: Level 2 | Drilled: Level 3) -->
+    <div class="upper-strip" id="upperStrip">
+      <div class="upper-strip-inner" id="upperStripInner"></div>
+    </div>
+
+    <!-- Layer 6: Bottom Bar (Root: Level 1 5-Tabs | Drilled: [×] + Level-2 Tabs + [✓]) -->
+    <div class="bottom-bar-shell" id="bottomBarShell"></div>
+  </div>
+
+  <!-- Anchored Mask Scope Popup -->
+  <div class="popup-backdrop" id="popupBackdrop"></div>
+  <div class="mask-popup" id="maskPopup"></div>
+
+  <!-- Top More Menu -->
+  <div class="top-popover" id="moreMenu">
+    <button class="pop-item" id="actPickPhoto"><span>🖼️ 从手机相册导入</span></button>
+    <button class="pop-item" id="actSwitchSample"><span>🎞️ 切换内置样片</span><span class="pop-tag" id="sampleTag">人像</span></button>
+    <button class="pop-item" id="actSwitchTheme"><span>🎨 强调色切换</span><span class="pop-tag" id="themeTag">像素金</span></button>
+    <div class="pop-sep"></div>
+    <button class="pop-item" id="actCopy"><span>📋 复制调色与蒙版</span></button>
+    <button class="pop-item" id="actPaste" disabled><span>📥 粘贴调色参数</span></button>
+    <button class="pop-item danger" id="actResetAll"><span>↺ 复位全部调整</span></button>
+  </div>
+
+  <!-- History Drawer -->
+  <div class="history-drawer" id="historyDrawer">
+    <div class="history-head">
+      <span>历史记录</span>
+      <button class="tb-icon" id="btnCloseHistory" style="width:34px;height:34px">✕</button>
+    </div>
+    <div class="history-list" id="historyList"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+(() => {
+  const haptic = (ms = 6) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {} };
+  const deepClone = (o) => JSON.parse(JSON.stringify(o));
+
+  // ===== 1. DATA MODEL =====
+  const DEFAULT_TONE = () => ({
+    exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
+    temperature: 0, tint: 0, vibrance: 0, saturation: 0, bw: 0,
+    texture: 0, clarity: 0, dehaze: 0,
+    vignette: 0, vignetteMidpoint: 50, vignetteFeather: 50, vignetteRoundness: 0, vignetteHighlights: 0,
+    grain: 0, grainSize: 25, grainRoughness: 50,
+    sharpening: 0, sharpeningRadius: 10, sharpeningDetail: 25, sharpeningMasking: 0,
+    hsl: Array.from({ length: 8 }, () => ({ h: 0, s: 0, l: 0 })),
+    grading: Array.from({ length: 4 }, () => ({ h: 0, s: 0, l: 0 })),
+    gradingBalance: 0, gradingBlending: 50,
+    curves: [
+      [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+      [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+      [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+      [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+    ],
+  });
+  const DEFAULT_GEOMETRY = () => ({ quarterTurns: 0, flipH: false, straighten: 0, aspect: 'orig' });
+  const DEFAULT_DOC = () => ({ tone: DEFAULT_TONE(), filter: null, masks: [], geometry: DEFAULT_GEOMETRY() });
+
+  const HSL_COLORS = [
+    { name: '红', hex: '#e51a1a', hGrad: 'linear-gradient(90deg,#e022ff,#ff3232,#ff8845)', hueCenter: 0 },
+    { name: '橙', hex: '#e66719', hGrad: 'linear-gradient(90deg,#ff3232,#ff8845,#f2d329)', hueCenter: 30 },
+    { name: '黄', hex: '#d5d558', hGrad: 'linear-gradient(90deg,#ff8845,#f2d329,#4cdf4a)', hueCenter: 60 },
+    { name: '绿', hex: '#4cdf4a', hGrad: 'linear-gradient(90deg,#f2d329,#4cdf4a,#32d3db)', hueCenter: 120 },
+    { name: '青', hex: '#32d3db', hGrad: 'linear-gradient(90deg,#4cdf4a,#32d3db,#2f4cee)', hueCenter: 180 },
+    { name: '蓝', hex: '#2f4cee', hGrad: 'linear-gradient(90deg,#32d3db,#2f4cee,#8827c6)', hueCenter: 230 },
+    { name: '紫', hex: '#8827c6', hGrad: 'linear-gradient(90deg,#2f4cee,#8827c6,#e51ad0)', hueCenter: 280 },
+    { name: '洋红', hex: '#e51ad0', hGrad: 'linear-gradient(90deg,#8827c6,#e51ad0,#ff3232)', hueCenter: 325 },
+  ];
+
+  const FILTERS = [
+    { id: 'f_clear', cat: '热门', name: '通透自然', tint: [6, 4, -2], contrast: 10, sat: 8, temp: 4, fade: 0 },
+    { id: 'f_film_nc', cat: '胶片', name: '富士 NC', tint: [-4, 6, 4], contrast: 16, sat: -10, temp: -6, fade: 10 },
+    { id: 'f_kodak', cat: '胶片', name: '柯达 400', tint: [10, 4, -10], contrast: 8, sat: 12, temp: 14, fade: 8 },
+    { id: 'f_cinema', cat: '电影', name: '青橙电影', tint: [-6, 4, 10], contrast: 18, sat: 6, temp: -8, fade: 6 },
+    { id: 'f_jp', cat: '日系', name: '空气日系', tint: [-4, 5, 12], contrast: -10, sat: -14, temp: -10, fade: 14 },
+    { id: 'f_portrait', cat: '热门', name: '奶油人像', tint: [8, 2, 2], contrast: -6, sat: -6, temp: 6, fade: 10 },
+    { id: 'f_bw', cat: '黑白', name: '森山高反差', tint: [0, 0, 0], contrast: 32, sat: -100, temp: 0, fade: 4 },
+    { id: 'f_bw_soft', cat: '黑白', name: '银盐柔和', tint: [2, 1, -2], contrast: 6, sat: -100, temp: 4, fade: 12 },
+  ];
+
+  const ASPECTS = [
+    { id: 'free', label: '自由', w: 18, h: 14, dashed: true, ratio: null },
+    { id: 'orig', label: '原图', w: 14, h: 18, ratio: null },
+    { id: '1:1', label: '1:1', w: 16, h: 16, ratio: 1 },
+    { id: '4:3', label: '4:3', w: 18, h: 14, ratio: 4 / 3 },
+    { id: '3:4', label: '3:4', w: 14, h: 18, ratio: 3 / 4 },
+    { id: '3:2', label: '3:2', w: 19, h: 13, ratio: 3 / 2 },
+    { id: '2:3', label: '2:3', w: 13, h: 19, ratio: 2 / 3 },
+    { id: '16:9', label: '16:9', w: 20, h: 11, ratio: 16 / 9 },
+    { id: '9:16', label: '9:16', w: 11, h: 20, ratio: 9 / 16 },
+    { id: '4:5', label: '4:5', w: 14, h: 17, ratio: 4 / 5 },
+    { id: '5:4', label: '5:4', w: 17, h: 14, ratio: 5 / 4 },
+  ];
+
+  // ===== NEW 5-TAB ROOT + 3-LEVEL HIERARCHY (Max 2 visible on screen!) =====
+  // Root Level 1: 滤镜 / 调色 / 构图 / 效果 / 人像
+  const ROOT_TABS = [
+    { id: 'filter', label: '滤镜', maskOk: false },
+    { id: 'tone', label: '调色', maskOk: true },
+    { id: 'crop', label: '构图', maskOk: false },
+    { id: 'effect', label: '效果', maskOk: true },
+    { id: 'portrait', label: '人像', maskOk: true },
+  ];
+
+  // Level 2 inside 滤镜 (Filter Categories -> drills into Filter Thumbnails!)
+  const FILTER_L2 = [
+    { id: '全部', label: '全部', icon: 'sparkle' },
+    { id: '热门', label: '热门', icon: 'sun' },
+    { id: '胶片', label: '胶片', icon: 'grain' },
+    { id: '电影', label: '电影', icon: 'vignette' },
+    { id: '日系', label: '日系', icon: 'cloud' },
+    { id: '黑白', label: '黑白', icon: 'bw' },
+  ];
+
+  // Level 2 inside 调色 (drills into Level 3; 混色 drills to bottom-most 色相/饱和度/明度!)
+  const TONE_L2 = [
+    { id: 'light', label: '光影', icon: 'sun', maskOk: true },
+    { id: 'color', label: '色彩', icon: 'palette', maskOk: true },
+    { id: 'hsl', label: '混色', icon: 'hsl', maskOk: true },
+    { id: 'curve', label: '曲线', icon: 'curve', maskOk: false },
+    { id: 'grade', label: '分级', icon: 'grade', maskOk: true },
+  ];
+
+  // Bottom-most Tabs inside 混色
+  const HSL_TABS = [
+    { id: 'h', label: '色相' },
+    { id: 's', label: '饱和度' },
+    { id: 'l', label: '明度' },
+  ];
+
+  // Level 2 inside 效果 (direct parameter + optional sub-slider bubble; also supports drill-in on tap if desired — here direct 2-level for zero friction!)
+  const EFFECT_L2_KEYS = ['texture', 'clarity', 'dehaze', 'vignette', 'grain', 'sharpening'];
+
+  // Level 3 items for 调色 -> 光影 / 色彩
+  const TONE_L3_KEYS = {
+    light: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'],
+    color: ['temperature', 'tint', 'vibrance', 'saturation', 'bw'],
+  };
+
+  const SLIDER_SPECS = {
+    exposure: { label: '曝光', min: -200, max: 200, def: 0, step: 5, fmt: v => (v > 0 ? '+' : '') + (v / 100).toFixed(2), icon: 'sun' },
+    contrast: { label: '对比度', min: -100, max: 100, def: 0, step: 1, icon: 'contrast' },
+    highlights: { label: '高光', min: -100, max: 100, def: 0, step: 1, icon: 'sunHigh' },
+    shadows: { label: '阴影', min: -100, max: 100, def: 0, step: 1, icon: 'moon' },
+    whites: { label: '白色', min: -100, max: 100, def: 0, step: 1, icon: 'circleFull' },
+    blacks: { label: '黑色', min: -100, max: 100, def: 0, step: 1, icon: 'circleDark' },
+    temperature: { label: '色温', min: -100, max: 100, def: 0, step: 1, icon: 'thermo', grad: 'linear-gradient(90deg,#3d8eff,#999,#ffbd3d)' },
+    tint: { label: '色调', min: -100, max: 100, def: 0, step: 1, icon: 'droplet', grad: 'linear-gradient(90deg,#39c97b,#999,#e357c5)' },
+    vibrance: { label: '自然饱和', min: -100, max: 100, def: 0, step: 1, icon: 'sparkle' },
+    saturation: { label: '饱和度', min: -100, max: 100, def: 0, step: 1, icon: 'palette' },
+    bw: { label: '黑白', min: 0, max: 100, def: 0, step: 1, icon: 'bw' },
+    texture: { label: '纹理', min: -100, max: 100, def: 0, step: 1, icon: 'grid' },
+    clarity: { label: '清晰度', min: -100, max: 100, def: 0, step: 1, icon: 'diamond' },
+    dehaze: { label: '去朦胧', min: -100, max: 100, def: 0, step: 1, icon: 'cloud' },
+    vignette: { label: '暗角', min: -100, max: 100, def: 0, step: 1, icon: 'vignette', children: ['vignetteMidpoint', 'vignetteFeather', 'vignetteRoundness', 'vignetteHighlights'] },
+    vignetteMidpoint: { label: '中点', min: 0, max: 100, def: 50, step: 1 },
+    vignetteFeather: { label: '羽化', min: 0, max: 100, def: 50, step: 1 },
+    vignetteRoundness: { label: '圆度', min: -100, max: 100, def: 0, step: 1 },
+    vignetteHighlights: { label: '高光保护', min: 0, max: 100, def: 0, step: 1 },
+    grain: { label: '颗粒', min: 0, max: 100, def: 0, step: 1, icon: 'grain', children: ['grainSize', 'grainRoughness'] },
+    grainSize: { label: '大小', min: 0, max: 100, def: 25, step: 1 },
+    grainRoughness: { label: '粗糙度', min: 0, max: 100, def: 50, step: 1 },
+    sharpening: { label: '锐化', min: 0, max: 100, def: 0, step: 1, icon: 'focus', children: ['sharpeningRadius', 'sharpeningDetail', 'sharpeningMasking'] },
+    sharpeningRadius: { label: '半径', min: 5, max: 30, def: 10, step: 1, fmt: v => (v / 10).toFixed(1) + 'px' },
+    sharpeningDetail: { label: '细节', min: 0, max: 100, def: 25, step: 1 },
+    sharpeningMasking: { label: '边缘蒙版', min: 0, max: 100, def: 0, step: 1 },
+  };
+
+  const ICONS = {
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+    contrast: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none"/>',
+    sunHigh: '<circle cx="12" cy="12" r="5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    circleFull: '<circle cx="12" cy="12" r="8" fill="currentColor" opacity="0.85"/>',
+    circleDark: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/>',
+    thermo: '<path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0Z"/>',
+    droplet: '<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0Z"/>',
+    sparkle: '<path d="m12 3 2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z"/>',
+    palette: '<circle cx="13.5" cy="6.5" r=".8" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".8" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".8" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".8" fill="currentColor"/><path d="M12 2a10 10 0 0 0 0 20 2 2 0 0 0 2-2c0-.5-.2-1-.5-1.3-.3-.3-.5-.8-.5-1.3a2 2 0 0 1 2-2h2a5 5 0 0 0 5-5c0-4.4-4.5-8-10-8Z"/>',
+    hsl: '<circle cx="12" cy="8" r="4"/><circle cx="8.5" cy="14.5" r="4"/><circle cx="15.5" cy="14.5" r="4"/>',
+    curve: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M5 19c4 0 5-14 14-14"/>',
+    grade: '<circle cx="12" cy="12" r="9"/><path d="m14.31 8 5.74 9.94M9.69 8h11.48M7.38 12l5.74-9.94M9.69 16 3.95 6.06M14.31 16H2.83M16.62 12l-5.74 9.94"/>',
+    bw: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 21 21 3"/>',
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+    diamond: '<path d="M12 3 3 12l9 9 9-9Z"/>',
+    cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+    vignette: '<rect x="3" y="4" width="18" height="16" rx="3"/><ellipse cx="12" cy="12" rx="5.5" ry="4.5" stroke-dasharray="2 2"/>',
+    grain: '<circle cx="6" cy="6" r="1.2" fill="currentColor"/><circle cx="12" cy="8" r="1.2" fill="currentColor"/><circle cx="18" cy="6" r="1.2" fill="currentColor"/><circle cx="8" cy="14" r="1.2" fill="currentColor"/><circle cx="15" cy="15" r="1.2" fill="currentColor"/><circle cx="6" cy="19" r="1.2" fill="currentColor"/><circle cx="18" cy="19" r="1.2" fill="currentColor"/>',
+    focus: '<polygon points="12 3 21 19 3 19"/>',
+    rotateL: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+    rotateR: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+    flipH: '<path d="M12 3v18"/><path d="m8 7-5 5 5 5V7Z"/><path d="m16 7 5 5-5 5V7Z"/>',
+    layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff: '<path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-6.5 0-10-8-10-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="2" y1="2" x2="22" y2="22"/>',
+    trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
+    brush: '<path d="m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"/><path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"/>',
+    radial: '<circle cx="12" cy="12" r="9" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="3"/>',
+    linear: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/>',
+    face: '<circle cx="12" cy="10" r="5"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+    close: '<path d="M18 6 6 18M6 6l12 12"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+  };
+  const svgIcon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`;
+
+  // ===== 2. STATE (Supports 3-level hierarchy with max 2 levels displayed!) =====
+  let doc = DEFAULT_DOC();
+  let history = [{ label: '原始照片', snap: deepClone(doc) }];
+  let histIdx = 0;
+  let clipboard = null;
+  const SAMPLES = [{ id: 'portrait', label: '人像' }, { id: 'sunset', label: '山海' }, { id: 'night', label: '夜景' }];
+
+  const ui = {
+    sampleIdx: 0,
+    goldTheme: true,
+    // Navigation stack (max 2 tab rows visible at any time):
+    // navStack entries: { mode: 'filter' | 'tone' | 'hsl', snapshot: Doc }
+    rootTab: 'tone',         // 'filter' | 'tone' | 'crop' | 'effect' | 'portrait'
+    navStack: [],            // [] = Root; top = current drilled view ('filter' | 'tone' | 'hsl')
+    toneL2: 'light',         // 'light' | 'color' | 'hsl' | 'curve' | 'grade'
+    toneL3Key: { light: 'exposure', color: 'temperature' },
+    effectKey: 'texture',
+    expandedKey: null,
+    hslColor: 0, hslSub: 'h',
+    curveChannel: 0, curveSelectedPt: -1,
+    gradeZone: 1, gradeSub: 'h',
+    filterCat: '全部',
+    scopeMaskId: null,
+    maskRoom: false,
+    maskRoomSnapshot: null,
+    maskBrushMode: 'paint', // 'paint' | 'erase'
+    maskBrushSize: 16,      // % of width
+    maskRangeParam: 'size', // 'size' | 'feather' | 'opacity'
+    maskFlashAlpha: 0,
+    comparing: false, fullscreen: false, showHist: false,
+    showResetGuide: true,
+    zoom: 1, panX: 0, panY: 0, gestureHiding: false,
+    lastNavAnim: null, // 'drill-in' | 'drill-out' | 'tab-swap' | null
+  };
+  const currentDrill = () => ui.navStack.length ? ui.navStack[ui.navStack.length - 1] : null;
+
+  // ===== 3. CANVAS & SAMPLE GENERATION =====
+  let IMG_W = 540, IMG_H = 680;
+  const photoCanvas = document.getElementById('photoCanvas');
+  const pCtx = photoCanvas.getContext('2d', { willReadFrequently: true });
+  const sourceCanvas = document.createElement('canvas');
+  const sCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+  let sourceImageData = null;
+
+  function setCanvasDims(w, h) {
+    IMG_W = w; IMG_H = h;
+    sourceCanvas.width = w; sourceCanvas.height = h;
+    photoCanvas.width = w; photoCanvas.height = h;
+    ASPECTS[1].ratio = w / h;
+  }
+
+  function generateSample(kind) {
+    setCanvasDims(540, 680);
+    const ctx = sCtx; ctx.clearRect(0, 0, IMG_W, IMG_H);
+    if (kind === 'portrait') {
+      const sky = ctx.createLinearGradient(0, 0, 0, 380);
+      sky.addColorStop(0, '#4f7ea8'); sky.addColorStop(0.55, '#9ab8cc'); sky.addColorStop(1, '#e8c9a8');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, IMG_W, IMG_H);
+      const sun = ctx.createRadialGradient(420, 145, 10, 420, 145, 220);
+      sun.addColorStop(0, 'rgba(255,244,212,0.95)'); sun.addColorStop(0.4, 'rgba(255,208,148,0.45)'); sun.addColorStop(1, 'rgba(255,200,140,0)');
+      ctx.fillStyle = sun; ctx.fillRect(0, 0, IMG_W, 420);
+      const greens = ['#35583a', '#486f46', '#2a422f', '#728f52', '#5b7c4a'];
+      for (let i = 0; i < 48; i++) {
+        ctx.fillStyle = greens[i % greens.length]; ctx.globalAlpha = 0.35 + (i % 4) * 0.12;
+        ctx.beginPath(); ctx.arc((i * 83) % IMG_W, 250 + ((i * 59) % 360), 34 + (i % 5) * 14, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      for (let i = 0; i < 18; i++) {
+        ctx.fillStyle = i % 2 ? 'rgba(255,232,182,0.34)' : 'rgba(255,255,255,0.22)';
+        ctx.beginPath(); ctx.arc(40 + (i * 97) % 460, 180 + (i * 71) % 320, 12 + (i % 4) * 7, 0, Math.PI * 2); ctx.fill();
+      }
+      const coat = ctx.createLinearGradient(120, 420, 420, 680);
+      coat.addColorStop(0, '#365568'); coat.addColorStop(1, '#1e2e3a');
+      ctx.fillStyle = coat;
+      ctx.beginPath(); ctx.moveTo(95, 680); ctx.quadraticCurveTo(130, 465, 270, 455); ctx.quadraticCurveTo(410, 465, 445, 680); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#e8e4dc';
+      ctx.beginPath(); ctx.moveTo(222, 460); ctx.lineTo(270, 520); ctx.lineTo(318, 460); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#241b18';
+      ctx.beginPath(); ctx.ellipse(270, 290, 108, 138, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#d3a286'; ctx.fillRect(244, 382, 52, 84);
+      const face = ctx.createRadialGradient(292, 278, 16, 266, 300, 112);
+      face.addColorStop(0, '#e8be9f'); face.addColorStop(0.65, '#cfa083'); face.addColorStop(1, '#a9795f');
+      ctx.fillStyle = face;
+      ctx.beginPath(); ctx.ellipse(270, 300, 74, 96, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1f1714';
+      ctx.beginPath(); ctx.arc(270, 258, 82, Math.PI * 1.05, Math.PI * 1.98); ctx.quadraticCurveTo(286, 224, 194, 262); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(192, 260); ctx.quadraticCurveTo(184, 360, 214, 428); ctx.quadraticCurveTo(212, 340, 206, 272); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(348, 260); ctx.quadraticCurveTo(356, 360, 326, 430); ctx.quadraticCurveTo(328, 340, 334, 272); ctx.fill();
+      ctx.strokeStyle = '#4a3126'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(226, 278); ctx.quadraticCurveTo(242, 272, 256, 277); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(284, 277); ctx.quadraticCurveTo(298, 272, 314, 278); ctx.stroke();
+      ctx.fillStyle = '#251a17';
+      ctx.beginPath(); ctx.ellipse(242, 294, 7.5, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(298, 294, 7.5, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(245, 292, 2, 0, Math.PI * 2); ctx.arc(301, 292, 2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(218, 114, 108, 0.22)';
+      ctx.beginPath(); ctx.ellipse(230, 322, 16, 10, 0, 0, Math.PI * 2); ctx.ellipse(310, 322, 16, 10, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#c46c67';
+      ctx.beginPath(); ctx.moveTo(248, 352); ctx.quadraticCurveTo(270, 344, 292, 352); ctx.quadraticCurveTo(270, 367, 248, 352); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,226,168,0.68)'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(270, 286, 86, -0.7, 0.55); ctx.stroke();
+    } else if (kind === 'sunset') {
+      const sky = ctx.createLinearGradient(0, 0, 0, 420);
+      sky.addColorStop(0, '#1d3258'); sky.addColorStop(0.35, '#5b517a'); sky.addColorStop(0.68, '#d46c5c'); sky.addColorStop(1, '#f7c572');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, IMG_W, 420);
+      const sun = ctx.createRadialGradient(270, 355, 8, 270, 355, 160);
+      sun.addColorStop(0, '#fff9df'); sun.addColorStop(0.28, 'rgba(255,212,118,0.85)'); sun.addColorStop(1, 'rgba(255,140,80,0)');
+      ctx.fillStyle = sun; ctx.fillRect(0, 180, IMG_W, 250);
+      ctx.fillStyle = '#382f4c';
+      ctx.beginPath(); ctx.moveTo(0, 410); ctx.lineTo(95, 295); ctx.lineTo(195, 355); ctx.lineTo(315, 272); ctx.lineTo(435, 348); ctx.lineTo(540, 290); ctx.lineTo(540, 420); ctx.lineTo(0, 420); ctx.fill();
+      ctx.fillStyle = '#232036';
+      ctx.beginPath(); ctx.moveTo(0, 420); ctx.lineTo(130, 355); ctx.lineTo(250, 396); ctx.lineTo(390, 336); ctx.lineTo(540, 395); ctx.lineTo(540, 420); ctx.fill();
+      const sea = ctx.createLinearGradient(0, 420, 0, IMG_H);
+      sea.addColorStop(0, '#c2745f'); sea.addColorStop(0.35, '#3b4a68'); sea.addColorStop(1, '#141e30');
+      ctx.fillStyle = sea; ctx.fillRect(0, 420, IMG_W, IMG_H - 420);
+      for (let y = 428; y < 650; y += 9) {
+        const w = Math.max(18, 170 - (y - 420) * 0.55);
+        ctx.fillStyle = `rgba(255,220,150,${0.48 - (y - 420) / 560})`;
+        ctx.fillRect(270 - w / 2 + Math.sin(y) * 14, y, w, 3);
+      }
+      ctx.fillStyle = '#12151d';
+      ctx.beginPath(); ctx.moveTo(0, 680); ctx.lineTo(0, 560); ctx.quadraticCurveTo(90, 540, 175, 625); ctx.lineTo(240, 680); ctx.fill();
+    } else {
+      const bg = ctx.createLinearGradient(0, 0, 0, IMG_H);
+      bg.addColorStop(0, '#091020'); bg.addColorStop(0.55, '#131d34'); bg.addColorStop(1, '#0c0d14');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, IMG_W, IMG_H);
+      [[18,160,82],[108,110,92],[210,190,74],[294,85,104],[408,150,115]].forEach(([x,y,w], idx) => {
+        ctx.fillStyle = idx % 2 ? '#162033' : '#111827';
+        ctx.fillRect(x, y, w, 460 - y);
+        for (let wy = y + 18; wy < 440; wy += 24) {
+          for (let wx = x + 10; wx < x + w - 12; wx += 18) {
+            if ((wx + wy) % 3 !== 0) {
+              ctx.fillStyle = (wx * wy) % 7 === 0 ? '#ff64a6' : ((wx + wy) % 5 === 0 ? '#45e5ff' : '#ffd57a');
+              ctx.globalAlpha = 0.72; ctx.fillRect(wx, wy, 9, 13);
+            }
+          }
+        }
+        ctx.globalAlpha = 1;
+      });
+      const glow = (x, y, r, col) => {
+        const g = ctx.createRadialGradient(x, y, 4, x, y, r);
+        g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      };
+      glow(155, 325, 110, 'rgba(255,58,142,0.58)'); glow(360, 290, 120, 'rgba(42,226,255,0.52)');
+      const road = ctx.createLinearGradient(0, 460, 0, IMG_H);
+      road.addColorStop(0, '#121622'); road.addColorStop(1, '#08090e');
+      ctx.fillStyle = road; ctx.fillRect(0, 460, IMG_W, IMG_H - 460);
+      glow(155, 550, 95, 'rgba(255,68,148,0.42)'); glow(360, 540, 105, 'rgba(42,226,255,0.38)');
+    }
+    sourceImageData = ctx.getImageData(0, 0, IMG_W, IMG_H);
+    renderFilterThumbs();
+  }
+
+  function loadUserPhoto(file) {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 760 / Math.max(img.width, img.height));
+      const w = Math.max(64, Math.round(img.width * scale)), h = Math.max(64, Math.round(img.height * scale));
+      setCanvasDims(w, h);
+      sCtx.drawImage(img, 0, 0, w, h);
+      sourceImageData = sCtx.getImageData(0, 0, w, h);
+      URL.revokeObjectURL(url);
+      renderFilterThumbs(); renderAll(); showToast('已载入相册照片');
+    };
+    img.src = url;
+  }
+
+  // ===== 4. PIXEL ENGINE =====
+  function buildCurveLut(pts) {
+    const sorted = [...pts].sort((a, b) => a.x - b.x), lut = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) {
+      const x = i / 255; let y;
+      if (x <= sorted[0].x) y = sorted[0].y;
+      else if (x >= sorted[sorted.length - 1].x) y = sorted[sorted.length - 1].y;
+      else {
+        let j = 0; while (j < sorted.length - 2 && x > sorted[j + 1].x) j++;
+        const p0 = sorted[Math.max(0, j - 1)], p1 = sorted[j], p2 = sorted[j + 1], p3 = sorted[Math.min(sorted.length - 1, j + 2)];
+        const t = (x - p1.x) / Math.max(1e-5, p2.x - p1.x), t2 = t * t, t3 = t2 * t;
+        y = 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
+      }
+      lut[i] = Math.max(0, Math.min(255, Math.round(y * 255)));
+    }
+    return lut;
+  }
+
+  function applyToneToPixel(r, g, b, t) {
+    if (t.exposure !== 0) { const m = Math.pow(2, t.exposure / 100); r *= m; g *= m; b *= m; }
+    if (t.temperature !== 0 || t.tint !== 0) { r += t.temperature * 0.55 + t.tint * 0.25; g -= t.tint * 0.40; b -= t.temperature * 0.55 - t.tint * 0.25; }
+    const cAmt = (t.contrast + t.clarity * 0.35 + t.dehaze * 0.5 + t.texture * 0.2) / 100;
+    if (cAmt !== 0) { const f = 1 + cAmt * 0.72; r = (r - 128) * f + 128; g = (g - 128) * f + 128; b = (b - 128) * f + 128; }
+    if (t.dehaze !== 0) { const d = t.dehaze * 0.22; r -= d; g -= d; b -= d; }
+    const lum = Math.max(0, Math.min(1, (0.299 * r + 0.587 * g + 0.114 * b) / 255));
+    if (t.highlights !== 0) { const d = t.highlights * 0.75 * lum * lum; r += d; g += d; b += d; }
+    if (t.shadows !== 0) { const d = t.shadows * 0.85 * (1 - lum) * (1 - lum); r += d; g += d; b += d; }
+    if (t.whites !== 0) { const d = t.whites * 0.65 * lum * lum * lum; r += d; g += d; b += d; }
+    if (t.blacks !== 0) { const d = t.blacks * 0.65 * Math.pow(1 - lum, 3); r += d; g += d; b += d; }
+    if (t.saturation !== 0 || t.vibrance !== 0 || t.bw > 0) {
+      const gray = 0.299 * r + 0.587 * g + 0.114 * b, maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+      const curSat = maxC > 1 ? (maxC - minC) / maxC : 0;
+      const satF = (1 + t.saturation / 100 + (t.vibrance / 100) * (1 - curSat) * 0.85) * (1 - t.bw / 100);
+      r = gray + (r - gray) * satF; g = gray + (g - gray) * satF; b = gray + (b - gray) * satF;
+    }
+    for (let z = 0; z < 4; z++) {
+      const gr = t.grading[z];
+      if (!gr || (gr.s === 0 && gr.l === 0)) continue;
+      let zw = 1;
+      if (z === 0) zw = Math.pow(1 - lum, 1.8);
+      else if (z === 1) zw = Math.max(0, 1 - Math.abs(lum - 0.5) * 2.4);
+      else if (z === 2) zw = Math.pow(lum, 1.8);
+      const rad = (gr.h * Math.PI) / 180, str = (gr.s / 100) * 46 * zw;
+      r += Math.cos(rad) * str + gr.l * 0.45 * zw;
+      g += Math.cos(rad - 2.094) * str + gr.l * 0.45 * zw;
+      b += Math.cos(rad + 2.094) * str + gr.l * 0.45 * zw;
+    }
+    return [r, g, b];
+  }
+
+  const hasHslChanges = (t) => t.hsl.some(c => c.h !== 0 || c.s !== 0 || c.l !== 0);
+  function applyHsl(r, g, b, hslArr) {
+    const rn = Math.max(0, Math.min(1, r / 255)), gn = Math.max(0, Math.min(1, g / 255)), bn = Math.max(0, Math.min(1, b / 255));
+    const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn), d = max - min;
+    if (d < 0.015) return [r, g, b];
+    let h = max === rn ? ((gn - bn) / d) % 6 : max === gn ? (bn - rn) / d + 2 : (rn - gn) / d + 4;
+    h = (h * 60 + 360) % 360;
+    const l = (max + min) / 2, s = d / (1 - Math.abs(2 * l - 1));
+    let dh = 0, ds = 0, dl = 0;
+    for (let i = 0; i < 8; i++) {
+      const adj = hslArr[i]; if (!adj.h && !adj.s && !adj.l) continue;
+      let dist = Math.abs(h - HSL_COLORS[i].hueCenter); if (dist > 180) dist = 360 - dist;
+      if (dist < 42) { const w = 1 - dist / 42; dh += adj.h * 0.35 * w; ds += (adj.s / 100) * w; dl += (adj.l / 100) * 0.32 * w; }
+    }
+    if (!dh && !ds && !dl) return [r, g, b];
+    const nh = (h + dh + 360) % 360, ns = Math.max(0, Math.min(1, s * (1 + ds))), nl = Math.max(0, Math.min(1, l + dl));
+    const c = (1 - Math.abs(2 * nl - 1)) * ns, x = c * (1 - Math.abs((nh / 60) % 2 - 1)), m = nl - c / 2;
+    let rr = 0, gg = 0, bb = 0;
+    if (nh < 60) [rr, gg, bb] = [c, x, 0]; else if (nh < 120) [rr, gg, bb] = [x, c, 0]; else if (nh < 180) [rr, gg, bb] = [0, c, x];
+    else if (nh < 240) [rr, gg, bb] = [0, x, c]; else if (nh < 300) [rr, gg, bb] = [x, 0, c]; else [rr, gg, bb] = [c, 0, x];
+    return [(rr + m) * 255, (gg + m) * 255, (bb + m) * 255];
+  }
+
+  // Fast 1/4-res alpha rasterizer for brush strokes
+  const brushCache = new Map(); // maskId -> { key, w, h, data: Uint8Array }
+  function getBrushAlphaBuffer(mask) {
+    const bw = Math.max(32, IMG_W >> 2), bh = Math.max(32, IMG_H >> 2);
+    const key = `${bw}x${bh}:${mask.feather}:${mask.strokes ? mask.strokes.length : 0}`;
+    const hit = brushCache.get(mask.id);
+    if (hit && hit.key === key) return hit;
+    const c = document.createElement('canvas'); c.width = bw; c.height = bh;
+    const ctx = c.getContext('2d');
+    const strokes = mask.strokes || [];
+    const blurFrac = 0.2 + (mask.feather / 100) * 0.75;
+    strokes.forEach(pt => {
+      const x = pt.x * bw, y = pt.y * bh, r = Math.max(3, (pt.r / 100) * bw);
+      ctx.globalCompositeOperation = pt.erase ? 'destination-out' : 'source-over';
+      const g = ctx.createRadialGradient(x, y, r * (1 - blurFrac), x, y, r);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    });
+    const imgd = ctx.getImageData(0, 0, bw, bh).data;
+    const alpha = new Uint8Array(bw * bh);
+    for (let i = 0; i < alpha.length; i++) alpha[i] = imgd[i * 4 + 3];
+    const rec = { key, w: bw, h: bh, data: alpha };
+    brushCache.set(mask.id, rec);
+    return rec;
+  }
+
+  function maskAlphaAt(mask, nx, ny, brushBuf) {
+    let a = 0; const f = Math.max(0.08, mask.feather / 100);
+    if (mask.type === 'radial' || mask.type === 'face') {
+      const d = Math.hypot((nx - mask.cx) / Math.max(0.04, mask.rx), (ny - mask.cy) / Math.max(0.04, mask.ry));
+      a = d <= (1 - f) ? 1 : d >= 1 ? 0 : 1 - (d - (1 - f)) / f;
+    } else if (mask.type === 'linear') {
+      const span = Math.max(0.04, (mask.feather / 100) * 0.55);
+      const start = mask.cy - span, end = mask.cy + span;
+      a = ny <= start ? 1 : ny >= end ? 0 : 1 - (ny - start) / Math.max(0.01, end - start);
+    } else {
+      if (brushBuf) {
+        const bx = Math.min(brushBuf.w - 1, Math.max(0, (nx * brushBuf.w) | 0));
+        const by = Math.min(brushBuf.h - 1, Math.max(0, (ny * brushBuf.h) | 0));
+        a = brushBuf.data[by * brushBuf.w + bx] / 255;
+      }
+    }
+    if (mask.inverted) a = 1 - a;
+    return a * (mask.opacity / 100);
+  }
+
+  let renderRaf = null;
+  function scheduleRender() {
+    if (renderRaf) return;
+    renderRaf = requestAnimationFrame(() => { renderRaf = null; renderPhoto(); });
+  }
+
+  function renderPhoto() {
+    if (!sourceImageData) return;
+    const src = sourceImageData.data, out = pCtx.createImageData(IMG_W, IMG_H), dst = out.data;
+    if (ui.comparing) {
+      dst.set(src); pCtx.putImageData(out, 0, 0); applyCanvasTransform();
+      if (ui.showHist) drawHistogram(dst); return;
+    }
+    const t = doc.tone, useHsl = hasHslChanges(t);
+    const lutRGB = buildCurveLut(t.curves[0]), lutR = buildCurveLut(t.curves[1]), lutG = buildCurveLut(t.curves[2]), lutB = buildCurveLut(t.curves[3]);
+    const activeFilter = doc.filter ? FILTERS.find(f => f.id === doc.filter.id) : null;
+    const fStr = doc.filter ? doc.filter.strength / 100 : 0;
+    const enabledMasks = doc.masks.filter(m => m.enabled);
+    const maskBrushBufs = new Map();
+    doc.masks.forEach(m => { if (m.type === 'brush') maskBrushBufs.set(m.id, getBrushAlphaBuffer(m)); });
+    const activeMask = (ui.maskRoom || ui.maskFlashAlpha > 0.01) && ui.scopeMaskId ? doc.masks.find(m => m.id === ui.scopeMaskId) : null;
+    const redOverlayStrength = ui.maskRoom ? 0.46 : ui.maskFlashAlpha;
+    const vig = t.vignette / 100, vigMid = 0.25 + (t.vignetteMidpoint / 100) * 0.75, grainAmt = t.grain * 0.42;
+
+    for (let y = 0; y < IMG_H; y++) {
+      const ny = y / IMG_H, dy = (ny - 0.5) * 2;
+      for (let x = 0; x < IMG_W; x++) {
+        const i = (y * IMG_W + x) * 4;
+        let r = src[i], g = src[i + 1], b = src[i + 2];
+        [r, g, b] = applyToneToPixel(r, g, b, t);
+        if (useHsl) [r, g, b] = applyHsl(r, g, b, t.hsl);
+        r = lutR[lutRGB[Math.max(0, Math.min(255, r | 0))]];
+        g = lutG[lutRGB[Math.max(0, Math.min(255, g | 0))]];
+        b = lutB[lutRGB[Math.max(0, Math.min(255, b | 0))]];
+        if (enabledMasks.length) {
+          const nx = x / IMG_W;
+          for (let m = 0; m < enabledMasks.length; m++) {
+            const mk = enabledMasks[m], a = maskAlphaAt(mk, nx, ny, maskBrushBufs.get(mk.id));
+            if (a > 0.005) { const [mr, mg, mb] = applyToneToPixel(r, g, b, mk.tone); r += (mr - r) * a; g += (mg - g) * a; b += (mb - b) * a; }
+          }
+        }
+        if (activeFilter && fStr > 0) {
+          let fr = r + activeFilter.tint[0] * 2.2 + activeFilter.temp * 0.6, fg = g + activeFilter.tint[1] * 2.2, fb = b + activeFilter.tint[2] * 2.2 - activeFilter.temp * 0.6;
+          const cf = 1 + activeFilter.contrast / 160;
+          fr = (fr - 128) * cf + 128 + activeFilter.fade * 1.1; fg = (fg - 128) * cf + 128 + activeFilter.fade * 1.1; fb = (fb - 128) * cf + 128 + activeFilter.fade * 1.1;
+          if (activeFilter.sat !== 0) { const gr = 0.299 * fr + 0.587 * fg + 0.114 * fb, sf = Math.max(0, 1 + activeFilter.sat / 100); fr = gr + (fr - gr) * sf; fg = gr + (fg - gr) * sf; fb = gr + (fb - gr) * sf; }
+          r += (fr - r) * fStr; g += (fg - g) * fStr; b += (fb - b) * fStr;
+        }
+        if (vig !== 0) {
+          const dist = Math.hypot((x / IMG_W - 0.5) * 2, dy), v = Math.max(0, (dist - vigMid) / Math.max(0.2, 1.42 - vigMid)), delta = vig * v * v * 140;
+          r += delta; g += delta; b += delta;
+        }
+        if (grainAmt > 0) {
+          const n = ((((x * 374761393 + y * 668265263) ^ (x * y)) & 255) / 127.5 - 1) * grainAmt;
+          r += n; g += n; b += n;
+        }
+        if (activeMask) {
+          const ma = maskAlphaAt(activeMask, x / IMG_W, ny, maskBrushBufs.get(activeMask.id));
+          if (ma > 0.02) { const oa = ma * redOverlayStrength; r = r * (1 - oa) + 245 * oa; g = g * (1 - oa) + 64 * oa; b = b * (1 - oa) + 84 * oa; }
+        }
+        dst[i] = r < 0 ? 0 : r > 255 ? 255 : r;
+        dst[i + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+        dst[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+        dst[i + 3] = 255;
+      }
+    }
+    pCtx.putImageData(out, 0, 0);
+    applyCanvasTransform();
+    renderMaskGizmo();
+    if (ui.showHist) drawHistogram(dst);
+  }
+
+  function applyCanvasTransform() {
+    const el = document.getElementById('canvasTransform'), g = doc.geometry;
+    const inCrop = ui.rootTab === 'crop' && !ui.maskRoom;
+    const totalRot = g.quarterTurns * 90 + g.straighten;
+    const rad = Math.abs(g.straighten) * Math.PI / 180;
+    const autoScale = (inCrop ? 0.88 : 1) * (1 + Math.sin(rad) * 0.36);
+    el.style.transform = `translate(${ui.panX}px, ${ui.panY}px) rotate(${totalRot}deg) scale(${(g.flipH ? -1 : 1) * ui.zoom * autoScale}, ${ui.zoom * autoScale})`;
+    updateCropOverlay();
+  }
+
+  function updateCropOverlay() {
+    const ov = document.getElementById('cropOverlay'), box = document.getElementById('cropBox'), pill = document.getElementById('cropSizePill');
+    const inCrop = ui.rootTab === 'crop' && !ui.maskRoom;
+    if (!inCrop) { ov.classList.remove('show'); pill.classList.remove('show'); return; }
+    ov.classList.add('show'); pill.classList.add('show');
+    const cw = photoCanvas.clientWidth || 300, ch = photoCanvas.clientHeight || 380;
+    const spec = ASPECTS.find(a => a.id === doc.geometry.aspect) || ASPECTS[1];
+    let bw = cw * 0.92, bh = ch * 0.92;
+    if (spec.ratio) { if (bw / bh > spec.ratio) bw = bh * spec.ratio; else bh = bw / spec.ratio; }
+    box.style.width = bw + 'px'; box.style.height = bh + 'px';
+    box.style.left = ((cw - bw) / 2) + 'px'; box.style.top = ((ch - bh) / 2) + 'px';
+    pill.textContent = `${Math.round(4000 * bw / cw)} × ${Math.round(4000 * (IMG_H / IMG_W) * bh / ch)}`;
+  }
+
+  function drawHistogram(data) {
+    const hc = document.getElementById('histCanvas'), hctx = hc.getContext('2d');
+    const rB = new Uint32Array(64), gB = new Uint32Array(64), bB = new Uint32Array(64);
+    for (let i = 0; i < data.length; i += 16) { rB[data[i] >> 2]++; gB[data[i + 1] >> 2]++; bB[data[i + 2] >> 2]++; }
+    let mx = 1; for (let i = 1; i < 63; i++) mx = Math.max(mx, rB[i], gB[i], bB[i]);
+    hctx.clearRect(0, 0, hc.width, hc.height);
+    const drawCh = (bins, col) => {
+      hctx.fillStyle = col; hctx.beginPath(); hctx.moveTo(0, hc.height);
+      for (let i = 0; i < 64; i++) hctx.lineTo((i / 63) * hc.width, hc.height - Math.min(1, bins[i] / mx) * (hc.height - 2));
+      hctx.lineTo(hc.width, hc.height); hctx.closePath(); hctx.fill();
+    };
+    hctx.globalCompositeOperation = 'screen';
+    drawCh(rB, 'rgba(240,86,86,0.65)'); drawCh(gB, 'rgba(72,214,132,0.65)'); drawCh(bB, 'rgba(82,148,255,0.65)');
+    hctx.globalCompositeOperation = 'source-over';
+  }
+
+  const filterThumbCanvases = {};
+  function renderFilterThumbs() {
+    const sq = Math.min(IMG_W, IMG_H), sx = (IMG_W - sq) / 2, sy = (IMG_H - sq) / 2;
+    FILTERS.forEach(f => {
+      const c = document.createElement('canvas'); c.width = 56; c.height = 56;
+      const ctx = c.getContext('2d'); ctx.drawImage(sourceCanvas, sx, sy, sq, sq, 0, 0, 56, 56);
+      const id = ctx.getImageData(0, 0, 56, 56), d = id.data;
+      for (let i = 0; i < d.length; i += 4) {
+        let r = d[i] + f.tint[0] * 2.2 + f.temp * 0.6, g = d[i + 1] + f.tint[1] * 2.2, b = d[i + 2] + f.tint[2] * 2.2 - f.temp * 0.6;
+        const cf = 1 + f.contrast / 160;
+        r = (r - 128) * cf + 128 + f.fade; g = (g - 128) * cf + 128 + f.fade; b = (b - 128) * cf + 128 + f.fade;
+        if (f.sat !== 0) { const gr = 0.299 * r + 0.587 * g + 0.114 * b, sf = Math.max(0, 1 + f.sat / 100); r = gr + (r - gr) * sf; g = gr + (g - gr) * sf; b = gr + (b - gr) * sf; }
+        d[i] = Math.max(0, Math.min(255, r)); d[i + 1] = Math.max(0, Math.min(255, g)); d[i + 2] = Math.max(0, Math.min(255, b));
+      }
+      ctx.putImageData(id, 0, 0); filterThumbCanvases[f.id] = c;
+    });
+  }
+
+  // ===== 5. EDITED STATUS & HISTORY =====
+  const activeTone = () => (ui.scopeMaskId && doc.masks.find(x => x.id === ui.scopeMaskId)?.tone) || doc.tone;
+
+  function pushHistory(label) {
+    const snap = deepClone(doc);
+    if (JSON.stringify(snap) === JSON.stringify(history[histIdx].snap)) return;
+    history = history.slice(0, histIdx + 1);
+    history.push({ label, snap });
+    histIdx = history.length - 1;
+    updateTopBar();
+  }
+
+  function isKeyModified(key, t = activeTone()) {
+    const sp = SLIDER_SPECS[key];
+    if (!sp) return false;
+    if (t[key] !== sp.def) return true;
+    return !!sp.children && sp.children.some(ck => t[ck] !== SLIDER_SPECS[ck].def);
+  }
+
+  function isToneL2Modified(id, t = activeTone()) {
+    if (id === 'light') return TONE_L3_KEYS.light.some(k => isKeyModified(k, t));
+    if (id === 'color') return TONE_L3_KEYS.color.some(k => isKeyModified(k, t));
+    if (id === 'hsl') return t.hsl.some(c => c.h || c.s || c.l);
+    if (id === 'curve') return doc.tone.curves.some(c => c.length !== 2 || c[0].x !== 0 || c[0].y !== 0 || c[1].x !== 1 || c[1].y !== 1);
+    if (id === 'grade') return t.grading.some(g => g.h || g.s || g.l) || t.gradingBalance !== 0 || t.gradingBlending !== 50;
+    return false;
+  }
+
+  function isRootModified(id) {
+    const t = activeTone();
+    if (id === 'filter') return !!doc.filter;
+    if (id === 'tone') return TONE_L2.some(s => isToneL2Modified(s.id, t));
+    if (id === 'crop') { const g = doc.geometry; return g.quarterTurns !== 0 || g.flipH || g.straighten !== 0 || g.aspect !== 'orig'; }
+    if (id === 'effect') return EFFECT_L2_KEYS.some(k => isKeyModified(k, t));
+    if (id === 'portrait') return doc.masks.some(m => m.type === 'face');
+    return false;
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg; el.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 1900);
+  }
+
+  function isFilterCatModified(catId) {
+    if (!doc.filter) return false;
+    if (catId === '全部') return true;
+    const f = FILTERS.find(x => x.id === doc.filter.id);
+    return f && f.cat === catId;
+  }
+
+  function isHslSubModified(subKey, t = activeTone()) {
+    return t.hsl.some(c => c[subKey] !== 0);
+  }
+
+  // Bottom-most Tabs inside 曲线 (4 channels: RGB / 红 / 绿 / 蓝)
+  const CURVE_CHANNELS = [
+    { idx: 0, name: 'RGB', bg: 'conic-gradient(from -60deg,#e51a1a 0 120deg,#4cdf4a 120deg 240deg,#2f4cee 240deg)' },
+    { idx: 1, name: '红', bg: '#e51a1a' },
+    { idx: 2, name: '绿', bg: '#4cdf4a' },
+    { idx: 3, name: '蓝', bg: '#2f4cee' },
+  ];
+
+  // ===== 6. NAVIGATION STACK TRANSITIONS (3-Level -> Max 2 Visible with [×] and [✓]!) =====
+  function pushDrill(mode, opts = {}) {
+    haptic(6);
+    if (mode === 'filter') {
+      if (ui.scopeMaskId) { ui.scopeMaskId = null; showToast('滤镜仅作用于全图，已自动切回全图'); }
+      ui.filterCat = opts.cat || '全部';
+      ui.navStack.push({ mode: 'filter', snapshot: deepClone(doc) });
+    } else if (mode === 'hsl') {
+      ui.hslSub = opts.sub || ui.hslSub || 'h';
+      ui.navStack.push({ mode: 'hsl', snapshot: deepClone(doc) });
+    } else if (mode === 'curve') {
+      if (ui.scopeMaskId) { ui.scopeMaskId = null; showToast('曲线仅作用于全图，已自动切回全图'); }
+      ui.navStack.push({ mode: 'curve', snapshot: deepClone(doc) });
+    } else if (mode === 'tone') {
+      const l2Id = opts.l2 || 'light';
+      if (l2Id === 'hsl') {
+        ui.navStack.push({ mode: 'hsl', snapshot: deepClone(doc) });
+      } else if (l2Id === 'curve') {
+        if (ui.scopeMaskId) { ui.scopeMaskId = null; showToast('曲线仅作用于全图，已自动切回全图'); }
+        ui.navStack.push({ mode: 'curve', snapshot: deepClone(doc) });
+      } else {
+        const tabMeta = TONE_L2.find(x => x.id === l2Id);
+        if (ui.scopeMaskId && tabMeta && !tabMeta.maskOk) {
+          ui.scopeMaskId = null;
+          showToast(`${tabMeta.label}仅作用于全图，已自动切回全图`);
+        }
+        ui.toneL2 = l2Id;
+        ui.navStack.push({ mode: 'tone', snapshot: deepClone(doc) });
+      }
+    }
+    ui.expandedKey = null;
+    ui.lastNavAnim = 'drill-in';
+    renderAll(true);
+  }
+
+  function popDrill(confirm) {
+    const top = ui.navStack.pop();
+    if (!top) return;
+    haptic(confirm ? 8 : 5);
+    const labelMap = {
+      filter: `滤镜 · ${ui.filterCat}`,
+      hsl: `混色 · ${HSL_TABS.find(x => x.id === ui.hslSub)?.label || ''}`,
+      curve: `曲线 · ${CURVE_CHANNELS[ui.curveChannel]?.name || 'RGB'}`,
+      tone: `调色 · ${TONE_L2.find(x => x.id === ui.toneL2)?.label || ''}`,
+    };
+    if (!confirm && top.snapshot) {
+      doc = deepClone(top.snapshot);
+      showToast('已放弃本次改动并退回');
+    } else if (confirm) {
+      pushHistory(labelMap[top.mode] || '调整');
+    }
+    ui.expandedKey = null;
+    ui.lastNavAnim = 'drill-out';
+    renderAll(true);
+  }
+
+  // ===== 7. SLIDER COMPONENT =====
+  function createSliderRow({ label, value, min, max, def, step = 1, fmt, grad, expandable, expanded, onExpand, onInput, onCommit }) {
+    const row = document.createElement('div'); row.className = 'px-slider-row';
+    const isBi = min < 0 && max > 0;
+    const formatVal = fmt || (v => (isBi && v > 0 ? '+' : '') + Math.round(v));
+
+    const lbl = document.createElement('div'); lbl.className = 'px-slider-label'; lbl.textContent = label;
+    const wrap = document.createElement('div'); wrap.className = 'px-slider-track-wrap';
+    const track = document.createElement('div'); track.className = 'px-slider-track';
+    if (grad) track.style.background = grad;
+    const fill = document.createElement('div'); fill.className = 'px-slider-fill';
+    if (grad) fill.style.display = 'none';
+    const zero = document.createElement('div'); zero.className = 'px-slider-zero';
+    zero.style.display = isBi ? 'block' : 'none';
+    if (isBi) zero.style.left = (((0 - min) / (max - min)) * 100) + '%';
+    const thumb = document.createElement('div'); thumb.className = 'px-slider-thumb';
+    const bubble = document.createElement('div'); bubble.className = 'px-slider-bubble';
+    track.append(fill, zero); wrap.append(track, thumb, bubble);
+
+    const valEl = document.createElement('div'); valEl.className = 'px-slider-val';
+    let cur = value;
+    function syncVisual(v) {
+      cur = v;
+      const pct = ((v - min) / (max - min)) * 100;
+      thumb.style.left = pct + '%'; bubble.style.left = pct + '%';
+      const txt = formatVal(v); bubble.textContent = txt; valEl.textContent = txt;
+      valEl.classList.toggle('changed', Math.abs(v - def) > 0.001);
+      if (isBi) {
+        const zp = ((0 - min) / (max - min)) * 100;
+        fill.style.left = Math.min(zp, pct) + '%'; fill.style.width = Math.abs(pct - zp) + '%';
+      } else { fill.style.left = '0%'; fill.style.width = pct + '%'; }
+    }
+    syncVisual(value);
+
+    let lastTap = 0, lastValTap = 0;
+    function resetDefault() {
+      if (cur === def) return;
+      haptic(10); syncVisual(def); onInput(def); onCommit(def, `复位 ${label}`);
+      ui.showResetGuide = false; document.querySelector('.reset-guide')?.remove();
+      showToast(`已恢复 ${label} 默认值`);
+    }
+    valEl.addEventListener('pointerup', () => {
+      const now = Date.now();
+      if (now - lastValTap < 320) { lastValTap = 0; resetDefault(); } else lastValTap = now;
+    });
+
+    wrap.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); wrap.setPointerCapture(e.pointerId);
+      const rect = track.getBoundingClientRect(), startX = e.clientX;
+      let moved = false, changed = false;
+      const calcFromX = (cx) => {
+        const ratio = Math.max(0, Math.min(1, (cx - rect.left) / rect.width));
+        let v = Math.round((min + ratio * (max - min)) / step) * step;
+        if (isBi && Math.abs(v) <= (max - min) * 0.022) v = 0;
+        return Math.max(min, Math.min(max, v));
+      };
+      const onMove = (ev) => {
+        if (Math.abs(ev.clientX - startX) > 4) {
+          moved = true; wrap.classList.add('dragging');
+          if (ui.showResetGuide) { ui.showResetGuide = false; document.querySelector('.reset-guide')?.remove(); }
+        }
+        if (moved) {
+          const nv = calcFromX(ev.clientX);
+          if (nv !== cur) {
+            if (isBi && nv === 0 && cur !== 0) haptic(8);
+            syncVisual(nv); onInput(nv); changed = true;
+          }
+        }
+      };
+      const onUp = (ev) => {
+        wrap.classList.remove('dragging');
+        wrap.removeEventListener('pointermove', onMove); wrap.removeEventListener('pointerup', onUp); wrap.removeEventListener('pointercancel', onUp);
+        if (!moved) {
+          const now = Date.now();
+          if (now - lastTap < 320) { lastTap = 0; resetDefault(); return; }
+          lastTap = now;
+          const thumbX = rect.left + ((cur - min) / (max - min)) * rect.width;
+          const nv = Math.max(min, Math.min(max, cur + (ev.clientX >= thumbX ? 1 : -1) * step));
+          if (nv !== cur) { haptic(4); syncVisual(nv); onInput(nv); onCommit(nv, `微调 ${label}`); }
+        } else if (changed) { onCommit(cur, `调整 ${label}`); }
+      };
+      wrap.addEventListener('pointermove', onMove); wrap.addEventListener('pointerup', onUp); wrap.addEventListener('pointercancel', onUp);
+    });
+
+    row.append(lbl, wrap, valEl);
+    if (expandable) {
+      const btn = document.createElement('button');
+      btn.className = 'px-expand-btn' + (expanded ? ' open' : '');
+      btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>';
+      btn.addEventListener('click', onExpand);
+      row.append(btn);
+    }
+    return row;
+  }
+
+  // ===== 8. RENDER FLOATING DECK (Layer 4) =====
+  function renderFloatingDeck() {
+    const deck = document.getElementById('floatingDeck');
+    deck.innerHTML = ''; deck.classList.remove('empty', 'anim-enter', 'anim-swap');
+    const drill = currentDrill();
+    const applyDeckAnim = () => {
+      if (ui.lastNavAnim === 'drill-in') { void deck.offsetWidth; deck.classList.add('anim-enter'); }
+      else if (ui.lastNavAnim === 'tab-swap') { void deck.offsetWidth; deck.classList.add('anim-swap'); }
+    };
+
+    const commitEdit = (msg) => {
+      if (!drill) pushHistory(msg);
+      renderUpperStrip(false);
+      renderBottomBar(false);
+    };
+
+    // Mask Range Room: single active slider (大小 / 羽化 / 不透明度) controlled by upper strip!
+    if (ui.maskRoom) {
+      const m = doc.masks.find(x => x.id === ui.scopeMaskId);
+      if (!m) { deck.classList.add('empty'); return; }
+      applyDeckAnim();
+      if (m.type === 'brush' && ui.maskRangeParam === 'size') {
+        deck.append(createSliderRow({ label: '画笔大小', value: ui.maskBrushSize, min: 4, max: 36, def: 16, onInput: v => { ui.maskBrushSize = v; }, onCommit: () => renderUpperStrip(false) }));
+      } else if (ui.maskRangeParam === 'opacity') {
+        deck.append(createSliderRow({ label: '不透明度', value: m.opacity, min: 5, max: 100, def: 100, onInput: v => { m.opacity = v; scheduleRender(); }, onCommit: () => renderUpperStrip(false) }));
+      } else {
+        deck.append(createSliderRow({ label: '羽化', value: m.feather, min: 0, max: 100, def: 70, onInput: v => { m.feather = v; scheduleRender(); }, onCommit: () => renderUpperStrip(false) }));
+      }
+      return;
+    }
+
+    // Subtle scope banner inside floating deck whenever editing a local mask's tone!
+    const editingMask = ui.scopeMaskId ? doc.masks.find(x => x.id === ui.scopeMaskId) : null;
+    const maybeAddScopeTag = () => {
+      if (!editingMask) return;
+      const tag = document.createElement('div');
+      tag.className = 'scope-pill-tag';
+      tag.textContent = `● 仅作用于「${editingMask.name}」`;
+      deck.append(tag);
+    };
+
+    // DRILLED: 滤镜分类 -> 滤镜强度滑杆
+    if (drill && drill.mode === 'filter') {
+      if (!doc.filter) { deck.classList.add('empty'); return; }
+      applyDeckAnim();
+      const f = FILTERS.find(x => x.id === doc.filter.id);
+      deck.append(createSliderRow({ label: f ? f.name : '强度', value: doc.filter.strength, min: 0, max: 200, def: 100, onInput: v => { doc.filter.strength = v; scheduleRender(); }, onCommit: (v, m) => commitEdit(m) }));
+      return;
+    }
+
+    // DRILLED: 混色 (Bottom-most = 色相/饱和度/明度, Upper = 8 colors) -> Floating chromatic slider
+    if (drill && drill.mode === 'hsl') {
+      applyDeckAnim();
+      maybeAddScopeTag();
+      const t = activeTone(), col = HSL_COLORS[ui.hslColor], obj = t.hsl[ui.hslColor];
+      const meta = {
+        h: { label: `${col.name}·色相`, grad: col.hGrad },
+        s: { label: `${col.name}·饱和`, grad: `linear-gradient(90deg,#6e7075,${col.hex})` },
+        l: { label: `${col.name}·明度`, grad: `linear-gradient(90deg,#1a1b1e,${col.hex},#f5f5f7)` },
+      }[ui.hslSub];
+      deck.append(createSliderRow({
+        label: meta.label, value: obj[ui.hslSub], min: -100, max: 100, def: 0, grad: meta.grad,
+        onInput: v => { obj[ui.hslSub] = v; scheduleRender(); },
+        onCommit: (v, m) => commitEdit(m),
+      }));
+      return;
+    }
+
+    // DRILLED: 曲线 (Bottom-most = 4 Color Channels RGB/红/绿/蓝, Deck = Square Curve Canvas!)
+    if (drill && drill.mode === 'curve') {
+      applyDeckAnim();
+      const wrap = document.createElement('div'); wrap.className = 'curve-deck';
+      const cBox = document.createElement('div'); cBox.className = 'curve-canvas-wrap';
+      const cc = document.createElement('canvas'); cc.id = 'curveCanvas'; cc.width = 448; cc.height = 448;
+      cBox.append(cc);
+      const foot = document.createElement('div'); foot.className = 'curve-footer';
+      const pts = doc.tone.curves[ui.curveChannel], sp = pts[ui.curveSelectedPt];
+      foot.innerHTML = `<span>${sp ? `输入 ${Math.round(sp.x*255)} · 输出 ${Math.round(sp.y*255)}` : `${CURVE_CHANNELS[ui.curveChannel].name}通道 · 点按加点 · 双击删点`}</span>`;
+      const rBtn = document.createElement('button'); rBtn.textContent = '复位通道';
+      rBtn.addEventListener('click', () => { doc.tone.curves[ui.curveChannel] = [{ x: 0, y: 0 }, { x: 1, y: 1 }]; ui.curveSelectedPt = -1; renderAll(false); });
+      foot.append(rBtn); wrap.append(cBox, foot); deck.append(wrap);
+      drawCurveCanvas(cc); bindCurveCanvas(cc);
+      return;
+    }
+
+    // DRILLED: 调色 (光影 / 色彩 / 分级) -> Level 3 sliders
+    if (drill && drill.mode === 'tone') {
+      applyDeckAnim();
+      const sub = ui.toneL2, t = activeTone();
+
+      if (sub === 'light' || sub === 'color') {
+        maybeAddScopeTag();
+        const key = ui.toneL3Key[sub], sp = SLIDER_SPECS[key];
+        if (ui.showResetGuide) {
+          const g = document.createElement('div'); g.className = 'reset-guide';
+          g.innerHTML = '<span>轻点左右 ±1 微调 · 双击恢复默认</span><button style="color:var(--accent);font-weight:700">✕</button>';
+          g.querySelector('button').addEventListener('click', () => { ui.showResetGuide = false; g.remove(); });
+          deck.append(g);
+        }
+        deck.append(createSliderRow({
+          label: sp.label, value: t[key], min: sp.min, max: sp.max, def: sp.def, step: sp.step, fmt: sp.fmt, grad: sp.grad,
+          onInput: v => { t[key] = v; scheduleRender(); },
+          onCommit: (v, m) => commitEdit(m),
+        }));
+        return;
+      }
+
+      if (sub === 'grade') {
+        const zn = ['阴影', '中间调', '高光', '全局'], g = t.grading[ui.gradeZone];
+        if (ui.gradeSub === 'balance') {
+          deck.append(createSliderRow({ label: '平衡', value: t.gradingBalance, min: -100, max: 100, def: 0, onInput: v => { t.gradingBalance = v; scheduleRender(); }, onCommit: (v, m) => commitEdit(m) }));
+        } else if (ui.gradeSub === 'blending') {
+          deck.append(createSliderRow({ label: '混合', value: t.gradingBlending, min: 0, max: 100, def: 50, onInput: v => { t.gradingBlending = v; scheduleRender(); }, onCommit: (v, m) => commitEdit(m) }));
+        } else {
+          deck.append(createSliderRow({ label: `${zn[ui.gradeZone]}色相`, value: g.h, min: 0, max: 360, def: 0, fmt: v => Math.round(v) + '°', grad: 'linear-gradient(90deg,#f34444,#f4cf20,#47a84a,#00aebe,#248ce3,#923cb1,#f34444)', onInput: v => { g.h = v; if (g.s === 0) g.s = 28; scheduleRender(); }, onCommit: (v, m) => { renderFloatingDeck(); commitEdit(m); } }));
+          deck.append(createSliderRow({ label: '饱和度', value: g.s, min: 0, max: 100, def: 0, onInput: v => { g.s = v; scheduleRender(); }, onCommit: (v, m) => commitEdit(m) }));
+        }
+        return;
+      }
+    }
+
+    // ROOT Level 1 tabs:
+    if (ui.rootTab === 'filter' || ui.rootTab === 'tone') {
+      deck.classList.add('empty');
+      return;
+    }
+
+    if (ui.rootTab === 'crop') {
+      applyDeckAnim();
+      const box = document.createElement('div'); box.className = 'ruler-deck';
+      const readout = document.createElement('div');
+      readout.className = 'ruler-readout' + (Math.abs(doc.geometry.straighten) > 0.05 ? ' changed' : '');
+      readout.textContent = doc.geometry.straighten.toFixed(1) + '°';
+      let rt = 0;
+      readout.addEventListener('pointerup', () => { const n = Date.now(); if (n - rt < 320) { doc.geometry.straighten = 0; haptic(10); pushHistory('自由旋转归零'); renderAll(false); showToast('自由旋转已归零'); rt = 0; } else rt = n; });
+      const rWrap = document.createElement('div'); rWrap.className = 'ruler-wrap';
+      const rc = document.createElement('canvas'); rc.id = 'rulerCanvas'; rc.width = 760; rc.height = 92;
+      rWrap.append(rc); box.append(readout, rWrap); deck.append(box);
+      drawScaleRuler(rc, doc.geometry.straighten); bindScaleRuler(rWrap, rc, readout);
+      return;
+    }
+
+    if (ui.rootTab === 'effect') {
+      applyDeckAnim();
+      maybeAddScopeTag();
+      const key = ui.effectKey, sp = SLIDER_SPECS[key], t = activeTone();
+      if (sp.children && ui.expandedKey === key) {
+        const bubble = document.createElement('div'); bubble.className = 'sub-sliders-bubble';
+        sp.children.forEach(ck => {
+          const csp = SLIDER_SPECS[ck];
+          bubble.append(createSliderRow({ label: csp.label, value: t[ck], min: csp.min, max: csp.max, def: csp.def, step: csp.step, fmt: csp.fmt, onInput: v => { t[ck] = v; scheduleRender(); }, onCommit: (v, m) => commitEdit(m) }));
+        });
+        deck.append(bubble);
+      }
+      deck.append(createSliderRow({
+        label: sp.label, value: t[key], min: sp.min, max: sp.max, def: sp.def, step: sp.step, fmt: sp.fmt,
+        expandable: !!sp.children, expanded: ui.expandedKey === key,
+        onExpand: () => { ui.expandedKey = ui.expandedKey === key ? null : key; renderFloatingDeck(); },
+        onInput: v => { t[key] = v; scheduleRender(); },
+        onCommit: (v, m) => commitEdit(m),
+      }));
+      return;
+    }
+
+    if (ui.rootTab === 'portrait') {
+      const fm = doc.masks.find(m => m.type === 'face');
+      if (!fm) { deck.classList.add('empty'); return; }
+      applyDeckAnim();
+      deck.append(createSliderRow({ label: '面部提亮', value: fm.tone.exposure, min: -100, max: 150, def: 0, step: 5, fmt: v => (v > 0 ? '+' : '') + (v / 100).toFixed(2), onInput: v => { fm.tone.exposure = v; scheduleRender(); }, onCommit: (v, m) => commitEdit(m) }));
+      return;
+    }
+
+    deck.classList.add('empty');
+  }
+
+  function drawScaleRuler(canvas, val) {
+    const ctx = canvas.getContext('2d'), w = canvas.width, h = canvas.height, cx = w / 2, pxPerDeg = 15;
+    ctx.clearRect(0, 0, w, h);
+    for (let deg = -45; deg <= 45; deg++) {
+      const x = cx + (deg - val) * pxPerDeg; if (x < -10 || x > w + 10) continue;
+      const major = deg % 5 === 0, isZero = deg === 0;
+      ctx.strokeStyle = isZero ? '#fff' : (major ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.22)');
+      ctx.lineWidth = major ? 2.4 : 1.6;
+      const th = isZero ? 30 : (major ? 22 : 14);
+      ctx.beginPath(); ctx.moveTo(x, h - 10); ctx.lineTo(x, h - 10 - th); ctx.stroke();
+    }
+    const accent = getComputedStyle(document.getElementById('appRoot')).getPropertyValue('--accent').trim();
+    ctx.strokeStyle = accent; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx, h - 6); ctx.lineTo(cx, 12); ctx.stroke();
+  }
+
+  function bindScaleRuler(wrap, canvas, readout) {
+    let lastTap = 0, lastInt = Math.round(doc.geometry.straighten);
+    wrap.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); wrap.setPointerCapture(e.pointerId);
+      let startX = e.clientX, startVal = doc.geometry.straighten, moved = false;
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX; if (Math.abs(dx) > 3) moved = true;
+        let nv = Math.max(-45, Math.min(45, startVal - dx / 7));
+        if (Math.abs(nv) < 0.7) nv = 0;
+        doc.geometry.straighten = Math.round(nv * 10) / 10;
+        const ni = Math.round(doc.geometry.straighten);
+        if (ni !== lastInt) { lastInt = ni; haptic(ni === 0 ? 10 : 3); }
+        readout.textContent = doc.geometry.straighten.toFixed(1) + '°';
+        readout.classList.toggle('changed', Math.abs(doc.geometry.straighten) > 0.05);
+        drawScaleRuler(canvas, doc.geometry.straighten); applyCanvasTransform();
+      };
+      const onUp = () => {
+        wrap.removeEventListener('pointermove', onMove); wrap.removeEventListener('pointerup', onUp);
+        if (moved) { pushHistory('构图 · 自由旋转'); renderBottomBar(false); }
+        else {
+          const now = Date.now();
+          if (now - lastTap < 320) { doc.geometry.straighten = 0; haptic(10); pushHistory('自由旋转归零'); renderAll(false); showToast('自由旋转已归零'); lastTap = 0; }
+          else lastTap = now;
+        }
+      };
+      wrap.addEventListener('pointermove', onMove); wrap.addEventListener('pointerup', onUp);
+    });
+  }
+
+  function drawCurveCanvas(canvas) {
+    const ctx = canvas.getContext('2d'), s = canvas.width, pad = 16, inner = s - pad * 2;
+    ctx.clearRect(0, 0, s, s);
+    const upper = ['#ffffff', '#e54b47', '#36a45b', '#457be8'][ui.curveChannel];
+    const lower = ['#22252b', '#10bfc7', '#d34db8', '#e6c52e'][ui.curveChannel];
+    const grad = ctx.createLinearGradient(pad, pad, pad + inner, pad + inner);
+    grad.addColorStop(0, upper + '48'); grad.addColorStop(0.5, 'rgba(0,0,0,0)'); grad.addColorStop(1, lower + '48');
+    ctx.fillStyle = grad; ctx.fillRect(pad, pad, inner, inner);
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1.5;
+    for (let i = 0; i <= 4; i++) {
+      const p = pad + (inner * i) / 4;
+      ctx.beginPath(); ctx.moveTo(p, pad); ctx.lineTo(p, pad + inner); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pad, p); ctx.lineTo(pad + inner, p); ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.24)';
+    ctx.beginPath(); ctx.moveTo(pad, pad + inner); ctx.lineTo(pad + inner, pad); ctx.stroke();
+    const pts = doc.tone.curves[ui.curveChannel], lut = buildCurveLut(pts);
+    const col = ['#f4f5f7', '#f18a86', '#84c49a', '#82aee7'][ui.curveChannel];
+    ctx.strokeStyle = col; ctx.lineWidth = 3.5; ctx.beginPath();
+    for (let i = 0; i < 256; i++) {
+      const px = pad + (i / 255) * inner, py = pad + (1 - lut[i] / 255) * inner;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    pts.forEach((p, idx) => {
+      const px = pad + p.x * inner, py = pad + (1 - p.y) * inner;
+      if (idx === ui.curveSelectedPt) { ctx.fillStyle = col + '36'; ctx.beginPath(); ctx.arc(px, py, 20, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = '#111215'; ctx.strokeStyle = col; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    });
+  }
+
+  function bindCurveCanvas(canvas) {
+    let lastTap = 0;
+    const toNorm = (e) => {
+      const r = canvas.getBoundingClientRect(), pad = 8;
+      return { x: Math.max(0, Math.min(1, (e.clientX - r.left - pad) / (r.width - pad * 2))), y: Math.max(0, Math.min(1, 1 - (e.clientY - r.top - pad) / (r.height - pad * 2))) };
+    };
+    const nearest = (n) => {
+      const pts = doc.tone.curves[ui.curveChannel]; let best = -1, bd = 0.11;
+      pts.forEach((p, i) => { const d = Math.hypot(p.x - n.x, p.y - n.y); if (d < bd) { bd = d; best = i; } });
+      return best;
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); canvas.setPointerCapture(e.pointerId);
+      const n = toNorm(e); let idx = nearest(n), pts = doc.tone.curves[ui.curveChannel], moved = false;
+      const now = Date.now();
+      if (idx > 0 && idx < pts.length - 1 && now - lastTap < 320) {
+        pts.splice(idx, 1); ui.curveSelectedPt = -1; haptic(8); renderAll(false); lastTap = 0; return;
+      }
+      lastTap = now;
+      if (idx < 0 && pts.length < 12 && n.x > pts[0].x + 0.02 && n.x < pts[pts.length - 1].x - 0.02) {
+        pts.push({ x: n.x, y: n.y }); pts.sort((a, b) => a.x - b.x); idx = nearest(n);
+      }
+      ui.curveSelectedPt = idx; drawCurveCanvas(canvas); scheduleRender();
+      const onMove = (ev) => {
+        if (idx < 0) return; moved = true;
+        const nn = toNorm(ev), lo = idx === 0 ? 0 : pts[idx - 1].x + 0.015, hi = idx === pts.length - 1 ? 1 : pts[idx + 1].x - 0.015;
+        pts[idx] = { x: Math.max(lo, Math.min(hi, nn.x)), y: nn.y };
+        drawCurveCanvas(canvas); scheduleRender();
+      };
+      const onUp = () => {
+        canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerup', onUp);
+        if (moved || idx >= 0) { renderFloatingDeck(); renderUpperStrip(false); renderBottomBar(false); }
+      };
+      canvas.addEventListener('pointermove', onMove); canvas.addEventListener('pointerup', onUp);
+    });
+  }
+
+  // ===== 9. RENDER UPPER STRIP (Layer 5: Root -> Level 2 | Drilled -> Level 3!) =====
+  function renderUpperStrip(animate = true) {
+    const strip = document.getElementById('upperStrip');
+    const inner = document.getElementById('upperStripInner');
+    inner.innerHTML = '';
+    inner.className = 'upper-strip-inner';
+    strip.classList.remove('empty');
+
+    const drill = currentDrill();
+    // In Curve mode, the 4 color channels live in the bottom-most tab bar, and the square curve canvas sits directly above it — no empty strip needed!
+    if (!ui.maskRoom && drill && drill.mode === 'curve') {
+      strip.classList.add('empty');
+      return;
+    }
+
+    if (animate && ui.lastNavAnim) {
+      void inner.offsetWidth;
+      if (ui.lastNavAnim === 'drill-in') inner.classList.add('anim-drill-in');
+      else if (ui.lastNavAnim === 'drill-out') inner.classList.add('anim-drill-out');
+      else if (ui.lastNavAnim === 'tab-swap') inner.classList.add('anim-tab-swap');
+    }
+
+    // Mask Range Room: Upper strip shows range controls (画笔/擦除/大小/羽化/不透明度/反转) while Bottom bar shows [×] | 画笔·线性·径向·人脸 | [✓]!
+    if (ui.maskRoom) {
+      const m = doc.masks.find(x => x.id === ui.scopeMaskId), row = document.createElement('div'); row.className = 'icon-row centered';
+      if (m && m.type === 'brush') {
+        const pBtn = document.createElement('button');
+        pBtn.className = 'fn-item' + (ui.maskBrushMode === 'paint' ? ' active' : '');
+        pBtn.innerHTML = `<div class="fn-icon">${svgIcon('brush')}</div><div class="fn-title">涂抹</div><div class="edited-dot ${ui.maskBrushMode === 'paint' ? 'on' : ''}"></div>`;
+        pBtn.addEventListener('click', () => { ui.maskBrushMode = 'paint'; ui.maskRangeParam = 'size'; renderFloatingDeck(); renderUpperStrip(false); });
+        row.append(pBtn);
+
+        const eBtn = document.createElement('button');
+        eBtn.className = 'fn-item' + (ui.maskBrushMode === 'erase' ? ' active' : '');
+        eBtn.innerHTML = `<div class="fn-icon">${svgIcon('trash')}</div><div class="fn-title">擦除</div><div class="edited-dot ${ui.maskBrushMode === 'erase' ? 'on' : ''}"></div>`;
+        eBtn.addEventListener('click', () => { ui.maskBrushMode = 'erase'; ui.maskRangeParam = 'size'; renderFloatingDeck(); renderUpperStrip(false); });
+        row.append(eBtn);
+
+        const sBtn = document.createElement('button');
+        sBtn.className = 'fn-item' + (ui.maskRangeParam === 'size' ? ' active' : '');
+        sBtn.innerHTML = `<div class="fn-icon">${svgIcon('circleFull')}</div><div class="fn-title">大小</div><div class="edited-dot on"></div>`;
+        sBtn.addEventListener('click', () => { ui.maskRangeParam = 'size'; renderFloatingDeck(); renderUpperStrip(false); });
+        row.append(sBtn);
+      }
+      const fBtn = document.createElement('button');
+      fBtn.className = 'fn-item' + (ui.maskRangeParam === 'feather' ? ' active' : '');
+      fBtn.innerHTML = `<div class="fn-icon">${svgIcon('cloud')}</div><div class="fn-title">羽化</div><div class="edited-dot ${m && m.feather !== 70 ? 'on' : ''}"></div>`;
+      fBtn.addEventListener('click', () => { ui.maskRangeParam = 'feather'; renderFloatingDeck(); renderUpperStrip(false); });
+      row.append(fBtn);
+
+      const oBtn = document.createElement('button');
+      oBtn.className = 'fn-item' + (ui.maskRangeParam === 'opacity' ? ' active' : '');
+      oBtn.innerHTML = `<div class="fn-icon">${svgIcon('droplet')}</div><div class="fn-title">不透明度</div><div class="edited-dot ${m && m.opacity !== 100 ? 'on' : ''}"></div>`;
+      oBtn.addEventListener('click', () => { ui.maskRangeParam = 'opacity'; renderFloatingDeck(); renderUpperStrip(false); });
+      row.append(oBtn);
+
+      const inv = document.createElement('button'); inv.className = 'fn-item' + (m && m.inverted ? ' active' : '');
+      inv.innerHTML = `<div class="fn-icon">${svgIcon('flipH')}</div><div class="fn-title">${m && m.inverted ? '已反转' : '反转'}</div><div class="edited-dot ${m && m.inverted ? 'on' : ''}"></div>`;
+      inv.addEventListener('click', () => { if (m) { m.inverted = !m.inverted; haptic(6); scheduleRender(); renderUpperStrip(false); } });
+      row.append(inv);
+      inner.append(row); return;
+    }
+
+    // DRILLED 1: 滤镜 (Bottom = 分类 Tab, Upper = 该分类下的实时滤镜缩略图卡片!)
+    if (drill && drill.mode === 'filter') {
+      const cards = document.createElement('div'); cards.className = 'filter-cards'; cards.style.paddingTop = '10px';
+      const noneCard = document.createElement('button'); noneCard.className = 'filter-card' + (!doc.filter ? ' active' : '');
+      noneCard.innerHTML = `<div class="filter-thumb" style="color:var(--muted)">⊘</div><div class="filter-name">原图</div>`;
+      noneCard.addEventListener('click', () => { doc.filter = null; ui.lastNavAnim = null; renderAll(false); });
+      cards.append(noneCard);
+
+      FILTERS.filter(f => ui.filterCat === '全部' || f.cat === ui.filterCat).forEach(f => {
+        const card = document.createElement('button'); card.className = 'filter-card' + (doc.filter && doc.filter.id === f.id ? ' active' : '');
+        const thumb = document.createElement('div'); thumb.className = 'filter-thumb';
+        if (filterThumbCanvases[f.id]) { const cl = document.createElement('canvas'); cl.width = 56; cl.height = 56; cl.getContext('2d').drawImage(filterThumbCanvases[f.id], 0, 0); thumb.append(cl); }
+        const nm = document.createElement('div'); nm.className = 'filter-name'; nm.textContent = f.name;
+        card.append(thumb, nm);
+        card.addEventListener('click', () => { doc.filter = { id: f.id, strength: 100 }; haptic(5); ui.lastNavAnim = null; renderAll(false); });
+        cards.append(card);
+      });
+      inner.append(cards); return;
+    }
+
+    // DRILLED 2: 混色 (Bottom = 色相 / 饱和度 / 明度, Upper = 8 色实心色点单行!)
+    if (drill && drill.mode === 'hsl') {
+      const swRow = document.createElement('div'); swRow.className = 'swatch-strip'; swRow.style.padding = '18px 16px';
+      const t = activeTone();
+      HSL_COLORS.forEach((c, i) => {
+        const ed = t.hsl[i][ui.hslSub] !== 0;
+        const b = document.createElement('button'); b.className = 'swatch-btn' + (ui.hslColor === i ? ' active' : '') + (ed ? ' edited' : '');
+        b.innerHTML = `<div class="swatch-dot" style="background:${c.hex}"><svg class="swatch-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></div>`;
+        b.addEventListener('click', () => { ui.hslColor = i; ui.lastNavAnim = null; renderFloatingDeck(); renderUpperStrip(false); });
+        swRow.append(b);
+      });
+      inner.append(swRow); return;
+    }
+
+    // DRILLED 3: 调色 (Bottom = 光影/色彩/混色/曲线/分级, Upper = 对应 L3 参数/区域!)
+    if (drill && drill.mode === 'tone') {
+      const sub = ui.toneL2;
+      if (sub === 'light' || sub === 'color') {
+        const row = document.createElement('div'); row.className = 'icon-row';
+        TONE_L3_KEYS[sub].forEach(key => {
+          const sp = SLIDER_SPECS[key], active = ui.toneL3Key[sub] === key, mod = isKeyModified(key);
+          const b = document.createElement('button'); b.className = 'fn-item' + (active ? ' active' : '');
+          b.innerHTML = `<div class="fn-icon">${svgIcon(sp.icon)}</div><div class="fn-title">${sp.label}</div><div class="edited-dot ${mod ? 'on' : ''}"></div>`;
+          b.addEventListener('click', () => { ui.toneL3Key[sub] = key; ui.lastNavAnim = null; renderFloatingDeck(); renderUpperStrip(false); });
+          row.append(b);
+        });
+        inner.append(row); return;
+      }
+
+      if (sub === 'grade') {
+        const row = document.createElement('div'); row.className = 'icon-row'; const t = activeTone();
+        [[0,'阴影','moon'],[1,'中间调','contrast'],[2,'高光','sun'],[3,'全局','circleFull']].forEach(([idx, lbl, ic]) => {
+          const g = t.grading[idx], mod = g.s > 0 || g.l !== 0, act = ui.gradeSub !== 'balance' && ui.gradeSub !== 'blending' && ui.gradeZone === idx;
+          const b = document.createElement('button'); b.className = 'fn-item' + (act ? ' active' : '');
+          b.innerHTML = `<div class="fn-icon">${svgIcon(ic)}</div><div class="fn-title">${lbl}</div><div class="edited-dot ${mod ? 'on' : ''}"></div>`;
+          b.addEventListener('click', () => { ui.gradeZone = idx; ui.gradeSub = 'h'; ui.lastNavAnim = null; renderFloatingDeck(); renderUpperStrip(false); });
+          row.append(b);
+        });
+        [['balance','平衡',t.gradingBalance !== 0],['blending','混合',t.gradingBlending !== 50]].forEach(([k, lbl, mod]) => {
+          const b = document.createElement('button'); b.className = 'fn-item' + (ui.gradeSub === k ? ' active' : '');
+          b.innerHTML = `<div class="fn-icon">${svgIcon('sparkle')}</div><div class="fn-title">${lbl}</div><div class="edited-dot ${mod ? 'on' : ''}"></div>`;
+          b.addEventListener('click', () => { ui.gradeSub = k; ui.lastNavAnim = null; renderFloatingDeck(); renderUpperStrip(false); });
+          row.append(b);
+        });
+        inner.append(row); return;
+      }
+    }
+
+    // ===== ROOT STATE (Showing Level 2 items above Root Level-1 Dock!) =====
+    // 1) 滤镜 -> Level 2 Filter Category Tabs (全部 / 热门 / 胶片 / 电影 / 日系 / 黑白) -> click drills into L3!
+    if (ui.rootTab === 'filter') {
+      const row = document.createElement('div'); row.className = 'icon-row';
+      FILTER_L2.forEach(cat => {
+        const mod = isFilterCatModified(cat.id);
+        const b = document.createElement('button');
+        b.className = 'fn-item';
+        b.innerHTML = `<span class="fn-drill-hint">›</span><div class="fn-icon">${svgIcon(cat.icon)}</div><div class="fn-title">${cat.label}</div><div class="edited-dot ${mod ? 'on' : ''}"></div>`;
+        b.addEventListener('click', () => pushDrill('filter', { cat: cat.id }));
+        row.append(b);
+      });
+      inner.append(row); return;
+    }
+
+    // 2) 调色 -> Level 2 tabs (光影 / 色彩 / 混色 / 曲线 / 分级) -> click drills into L3!
+    if (ui.rootTab === 'tone') {
+      const row = document.createElement('div'); row.className = 'icon-row centered';
+      TONE_L2.forEach(item => {
+        const locked = !!ui.scopeMaskId && !item.maskOk;
+        const mod = isToneL2Modified(item.id);
+        const b = document.createElement('button');
+        b.className = 'fn-item' + (locked ? ' locked' : '');
+        b.innerHTML = `<span class="fn-drill-hint">›</span><div class="fn-icon">${svgIcon(item.icon)}</div><div class="fn-title">${item.label}</div><div class="edited-dot ${mod ? 'on' : ''}"></div>`;
+        b.addEventListener('click', () => pushDrill('tone', { l2: item.id }));
+        row.append(b);
+      });
+      inner.append(row); return;
+    }
+
+    // 3) 构图 -> Rotate/Flip + Aspect Ratios
+    if (ui.rootTab === 'crop') {
+      const row = document.createElement('div'); row.className = 'crop-actions-row';
+      [['左转', 'rotateL', () => { doc.geometry.quarterTurns = (doc.geometry.quarterTurns - 1) % 4; haptic(6); pushHistory('左转 90°'); renderAll(false); }],
+       ['右转', 'rotateR', () => { doc.geometry.quarterTurns = (doc.geometry.quarterTurns + 1) % 4; haptic(6); pushHistory('右转 90°'); renderAll(false); }],
+       ['翻转', 'flipH', () => { doc.geometry.flipH = !doc.geometry.flipH; haptic(6); pushHistory('水平翻转'); renderAll(false); }]].forEach(([lbl, ic, fn]) => {
+        const b = document.createElement('button'); b.className = 'ratio-card';
+        b.innerHTML = `<div style="width:19px;height:19px">${svgIcon(ic)}</div><span>${lbl}</span>`;
+        b.addEventListener('click', fn); row.append(b);
+      });
+      const div = document.createElement('div'); div.className = 'crop-divider'; row.append(div);
+      ASPECTS.forEach(a => {
+        const b = document.createElement('button'); b.className = 'ratio-card' + (doc.geometry.aspect === a.id ? ' active' : '');
+        b.innerHTML = `<div class="ratio-box" style="width:${a.w}px;height:${a.h}px;${a.dashed ? 'border-style:dashed' : ''}"></div><span>${a.label}</span>`;
+        b.addEventListener('click', () => { doc.geometry.aspect = a.id; haptic(4); pushHistory(`构图 · ${a.label}`); renderAll(false); });
+        row.append(b);
+      });
+      inner.append(row); return;
+    }
+
+    // 4) 效果 -> 纹理 / 清晰度 / 去朦胧 / 暗角 / 颗粒 / 锐化
+    if (ui.rootTab === 'effect') {
+      const row = document.createElement('div'); row.className = 'icon-row';
+      EFFECT_L2_KEYS.forEach(key => {
+        const sp = SLIDER_SPECS[key], active = ui.effectKey === key, mod = isKeyModified(key);
+        const b = document.createElement('button'); b.className = 'fn-item' + (active ? ' active' : '');
+        b.innerHTML = `<div class="fn-icon">${svgIcon(sp.icon)}</div><div class="fn-title">${sp.label}</div><div class="edited-dot ${mod ? 'on' : ''}"></div>`;
+        b.addEventListener('click', () => { if (ui.effectKey !== key) ui.expandedKey = null; ui.effectKey = key; ui.lastNavAnim = null; renderFloatingDeck(); renderUpperStrip(false); });
+        row.append(b);
+      });
+      inner.append(row); return;
+    }
+
+    // 5) 人像 -> 一键面部提亮
+    if (ui.rootTab === 'portrait') {
+      const box = document.createElement('div'); box.style.cssText = 'display:flex;align-items:center;justify-content:center;padding:14px 16px';
+      const fm = doc.masks.find(m => m.type === 'face');
+      const btn = document.createElement('button'); btn.className = 'tb-pill primary'; btn.style.cssText = 'height:38px;padding:0 18px';
+      btn.textContent = fm ? '✦ 已识别人脸 · 进入面部局部调色' : '✦ 一键面部提亮';
+      btn.addEventListener('click', () => {
+        haptic(8);
+        if (!fm) {
+          doc.masks.push({ id: 'm_' + Date.now(), name: '人脸提亮', type: 'face', enabled: true, inverted: false, feather: 75, opacity: 100, cx: 0.5, cy: 0.44, rx: 0.22, ry: 0.22, tone: { ...DEFAULT_TONE(), exposure: 45, shadows: 24 } });
+          pushHistory('人像 · 面部提亮'); showToast('已创建面部提亮蒙版'); renderAll(false);
+        } else {
+          ui.scopeMaskId = fm.id; ui.rootTab = 'tone'; pushDrill('tone', { l2: 'light' }); showToast('已切入「人脸提亮」局部光影');
+        }
+      });
+      box.append(btn); inner.append(box);
+    }
+  }
+
+  // ===== 10. RENDER BOTTOM BAR (Layer 6: Root 5-Tabs <-> Drilled [×] + Active-Level Tabs + [✓]!) =====
+  function renderBottomBar(animate = true) {
+    const shell = document.getElementById('bottomBarShell');
+    shell.innerHTML = '';
+
+    // Mask Range Room: Unified Bottom Bar [×] | 画笔 · 线性 · 径向 · 人脸 | [✓] (same muscle memory as Tone/Filter!)
+    if (ui.maskRoom) {
+      const m = doc.masks.find(x => x.id === ui.scopeMaskId);
+      const bar = document.createElement('div');
+      bar.className = 'sub-bottom-bar';
+      if (animate && ui.lastNavAnim === 'drill-in') bar.classList.add('anim-drop-in');
+
+      const btnExit = document.createElement('button');
+      btnExit.className = 'sub-action-btn'; btnExit.title = '取消蒙版范围';
+      btnExit.innerHTML = svgIcon('close');
+      btnExit.addEventListener('click', () => exitMaskRoom(false));
+
+      const divL = document.createElement('div'); divL.className = 'sub-bar-divider';
+      const tabsWrap = document.createElement('div'); tabsWrap.className = 'sub-tabs-scroll';
+
+      [['brush', '画笔'], ['linear', '线性'], ['radial', '径向'], ['face', '人脸']].forEach(([tp, lbl]) => {
+        const active = m && m.type === tp;
+        const b = document.createElement('button');
+        b.className = 'sub-tab-btn' + (active ? ' active' : '');
+        b.innerHTML = `<span>${lbl}</span><div class="edited-dot ${active ? 'on' : ''}"></div>`;
+        b.addEventListener('click', () => {
+          if (!m || m.type === tp) return;
+          m.type = tp;
+          if (tp === 'face') { m.cx = 0.5; m.cy = 0.44; m.rx = 0.22; m.ry = 0.22; }
+          if (tp === 'brush' && (!m.strokes || !m.strokes.length)) {
+            m.strokes = [{ x: 0.5, y: 0.45, r: 16, erase: false }];
+            brushCache.delete(m.id);
+          }
+          ui.maskRangeParam = tp === 'brush' ? 'size' : 'feather';
+          ui.lastNavAnim = null;
+          renderAll(false);
+        });
+        tabsWrap.append(b);
+      });
+
+      const divR = document.createElement('div'); divR.className = 'sub-bar-divider';
+      const btnConfirm = document.createElement('button');
+      btnConfirm.className = 'sub-action-btn confirm'; btnConfirm.title = '确认范围并开始调色';
+      btnConfirm.innerHTML = svgIcon('check');
+      btnConfirm.addEventListener('click', () => exitMaskRoom(true));
+
+      bar.append(btnExit, divL, tabsWrap, divR, btnConfirm);
+      shell.append(bar);
+      return;
+    }
+
+    const drill = currentDrill();
+    if (drill) {
+      const bar = document.createElement('div');
+      bar.className = 'sub-bottom-bar';
+      if (animate && ui.lastNavAnim === 'drill-in') bar.classList.add('anim-drop-in');
+      else if (animate && ui.lastNavAnim === 'drill-out') bar.classList.add('anim-rise-out');
+
+      const btnExit = document.createElement('button');
+      btnExit.className = 'sub-action-btn';
+      btnExit.title = '取消并退回上一级';
+      btnExit.innerHTML = svgIcon('close');
+      btnExit.addEventListener('click', () => popDrill(false));
+
+      const divL = document.createElement('div'); divL.className = 'sub-bar-divider';
+      const tabsWrap = document.createElement('div'); tabsWrap.className = 'sub-tabs-scroll';
+
+      if (drill.mode === 'filter') {
+        FILTER_L2.forEach(cat => {
+          const active = ui.filterCat === cat.id, mod = isFilterCatModified(cat.id);
+          const b = document.createElement('button');
+          b.className = 'sub-tab-btn' + (active ? ' active' : '');
+          b.innerHTML = `<span>${cat.label}</span><div class="edited-dot ${mod ? 'on' : ''}"></div>`;
+          b.addEventListener('click', () => {
+            if (ui.filterCat === cat.id) return;
+            ui.filterCat = cat.id; ui.lastNavAnim = 'tab-swap'; renderAll(true);
+          });
+          tabsWrap.append(b);
+        });
+      } else if (drill.mode === 'hsl') {
+        // 混色: 色相 / 饱和度 / 明度 作为最底层 Tab!
+        HSL_TABS.forEach(tab => {
+          const active = ui.hslSub === tab.id, mod = isHslSubModified(tab.id);
+          const b = document.createElement('button');
+          b.className = 'sub-tab-btn' + (active ? ' active' : '');
+          b.style.padding = '0 18px';
+          b.innerHTML = `<span>${tab.label}</span><div class="edited-dot ${mod ? 'on' : ''}"></div>`;
+          b.addEventListener('click', () => {
+            if (ui.hslSub === tab.id) return;
+            ui.hslSub = tab.id; ui.lastNavAnim = null; renderAll(false);
+          });
+          tabsWrap.append(b);
+        });
+      } else if (drill.mode === 'curve') {
+        // 曲线: RGB / 红 / 绿 / 蓝 四种颜色直接作为最底层 Tab!
+        CURVE_CHANNELS.forEach(ch => {
+          const pts = doc.tone.curves[ch.idx];
+          const ed = pts.length !== 2 || pts[0].x !== 0 || pts[0].y !== 0 || pts[1].x !== 1 || pts[1].y !== 1;
+          const active = ui.curveChannel === ch.idx;
+          const b = document.createElement('button');
+          b.className = 'swatch-btn' + (active ? ' active' : '') + (ed ? ' edited' : '');
+          b.style.width = '44px'; b.style.height = '44px';
+          b.title = ch.name;
+          b.innerHTML = `<div class="swatch-dot" style="background:${ch.bg}"><svg class="swatch-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></div>`;
+          b.addEventListener('click', () => {
+            if (ui.curveChannel === ch.idx) return;
+            ui.curveChannel = ch.idx; ui.curveSelectedPt = -1; ui.lastNavAnim = null; renderAll(false);
+          });
+          tabsWrap.append(b);
+        });
+      } else if (drill.mode === 'tone') {
+        TONE_L2.forEach(item => {
+          const locked = !!ui.scopeMaskId && !item.maskOk;
+          const active = ui.toneL2 === item.id, mod = isToneL2Modified(item.id);
+          const b = document.createElement('button');
+          b.className = 'sub-tab-btn' + (active ? ' active' : '') + (locked ? ' locked' : '');
+          b.innerHTML = `<span>${item.label}</span><div class="edited-dot ${mod ? 'on' : ''}"></div>`;
+          b.addEventListener('click', () => {
+            if (locked) { ui.scopeMaskId = null; showToast(`${item.label}仅作用于全图，已自动切回全图`); }
+            if (item.id === 'hsl') { pushDrill('hsl'); return; }
+            if (item.id === 'curve') { pushDrill('curve'); return; }
+            if (ui.toneL2 === item.id) return;
+            ui.toneL2 = item.id; ui.expandedKey = null; ui.lastNavAnim = 'tab-swap'; renderAll(true);
+          });
+          tabsWrap.append(b);
+        });
+      }
+
+      const divR = document.createElement('div'); divR.className = 'sub-bar-divider';
+      const btnConfirm = document.createElement('button');
+      btnConfirm.className = 'sub-action-btn confirm';
+      btnConfirm.title = '确认并退回上一级';
+      btnConfirm.innerHTML = svgIcon('check');
+      btnConfirm.addEventListener('click', () => popDrill(true));
+
+      bar.append(btnExit, divL, tabsWrap, divR, btnConfirm);
+      shell.append(bar);
+      return;
+    }
+
+    // ROOT STATE: 5 Clean Level-1 Tabs (滤镜 · 调色 · 构图 · 效果 · 人像)
+    const dock = document.createElement('div');
+    dock.className = 'root-dock' + (animate && ui.lastNavAnim === 'drill-out' ? ' anim-enter' : '');
+    ROOT_TABS.forEach(tab => {
+      const locked = !!ui.scopeMaskId && !tab.maskOk;
+      const b = document.createElement('button');
+      b.className = 'dock-tab' + (ui.rootTab === tab.id ? ' active' : '') + (locked ? ' locked' : '');
+      b.innerHTML = `<span>${tab.label}</span><div class="edited-dot ${isRootModified(tab.id) ? 'on' : ''}"></div>`;
+      b.addEventListener('click', () => {
+        if (locked) { ui.scopeMaskId = null; showToast(`${tab.label}仅作用于全图，已自动切回全图`); }
+        if (ui.rootTab === tab.id) return;
+        ui.rootTab = tab.id; ui.expandedKey = null; ui.lastNavAnim = 'tab-swap'; renderAll(true);
+      });
+      dock.append(b);
+    });
+    shell.append(dock);
+  }
+
+  // ===== 11. CONTEXTUAL BAR & MASK POPUP =====
+  function renderContextBar() {
+    const left = document.getElementById('ctxLeft'); left.innerHTML = '';
+    const inCrop = ui.rootTab === 'crop' && !ui.maskRoom;
+    document.getElementById('btnCompare').style.display = inCrop ? 'none' : 'grid';
+
+    if (inCrop) {
+      const resetCrop = document.createElement('button');
+      resetCrop.className = 'ctx-capsule';
+      resetCrop.innerHTML = `<span>↺ 重置构图</span>`;
+      resetCrop.addEventListener('click', () => { doc.geometry = DEFAULT_GEOMETRY(); pushHistory('重置构图'); renderAll(false); showToast('已重置构图与旋转'); });
+      left.append(resetCrop);
+      return;
+    }
+    if (ui.maskRoom) {
+      const m = doc.masks.find(x => x.id === ui.scopeMaskId);
+      left.innerHTML = `<div class="ctx-capsule active-mask">${svgIcon(m ? m.type : 'layers')}<span>${m ? m.name : '蒙版'} · 选区</span></div>`;
+      return;
+    }
+    const activeMask = ui.scopeMaskId ? doc.masks.find(m => m.id === ui.scopeMaskId) : null;
+    const scopeBtn = document.createElement('button');
+    scopeBtn.className = 'ctx-capsule' + (activeMask ? ' active-mask' : '');
+    const badge = !activeMask && doc.masks.length ? `<span class="ctx-badge">${doc.masks.length}</span>` : '';
+    scopeBtn.innerHTML = `${svgIcon(activeMask ? activeMask.type : 'layers')}<span>${activeMask ? activeMask.name : '全图'}</span>${badge}<span style="opacity:.7">▾</span>`;
+    scopeBtn.addEventListener('click', openMaskPopup); left.append(scopeBtn);
+
+    if (activeMask) {
+      const rangeBtn = document.createElement('button'); rangeBtn.className = 'ctx-capsule'; rangeBtn.textContent = '范围';
+      rangeBtn.addEventListener('click', () => enterMaskRoom(false)); left.append(rangeBtn);
+      const eyeBtn = document.createElement('button'); eyeBtn.className = 'ctx-icon-btn'; eyeBtn.style.cssText = 'width:34px;height:34px';
+      eyeBtn.innerHTML = svgIcon(activeMask.enabled ? 'eye' : 'eyeOff');
+      eyeBtn.addEventListener('click', () => { activeMask.enabled = !activeMask.enabled; pushHistory(activeMask.enabled ? '显示蒙版' : '隐藏蒙版'); renderAll(false); });
+      left.append(eyeBtn);
+    }
+  }
+
+  function openMaskPopup() {
+    const pop = document.getElementById('maskPopup'), bg = document.getElementById('popupBackdrop');
+    pop.innerHTML = '';
+    const list = document.createElement('div'); list.className = 'mask-popup-list';
+    const fullRow = document.createElement('div'); fullRow.className = 'mask-row' + (!ui.scopeMaskId ? ' selected' : '');
+    fullRow.innerHTML = `<div class="mask-thumb">${svgIcon('layers')}</div><div class="mask-meta"><strong>全图调色</strong><small>作用于整张照片</small></div>${!ui.scopeMaskId ? '<span style="color:var(--accent);font-weight:700">✓</span>' : ''}`;
+    fullRow.addEventListener('click', () => { ui.scopeMaskId = null; closePopups(); renderAll(false); }); list.append(fullRow);
+
+    if (doc.masks.length) {
+      const sec = document.createElement('div'); sec.className = 'mask-sec-title'; sec.textContent = `局部蒙版 (${doc.masks.length})`; list.append(sec);
+      doc.masks.forEach(m => {
+        const row = document.createElement('div'); row.className = 'mask-row' + (ui.scopeMaskId === m.id ? ' selected' : '');
+        const tl = { brush: '画笔', linear: '线性渐变', radial: '径向渐变', face: '智能人脸' }[m.type];
+        row.innerHTML = `<div class="mask-thumb">${svgIcon(m.type)}</div><div class="mask-meta"><strong>${m.name}</strong><small>${tl}${m.inverted ? ' · 已反转' : ''}${m.enabled ? '' : ' · 已隐藏'}</small></div>`;
+        const del = document.createElement('button'); del.className = 'mask-mini-btn danger'; del.innerHTML = svgIcon('trash');
+        del.addEventListener('click', (e) => { e.stopPropagation(); doc.masks = doc.masks.filter(x => x.id !== m.id); if (ui.scopeMaskId === m.id) ui.scopeMaskId = null; pushHistory(`删除 ${m.name}`); closePopups(); renderAll(false); });
+        row.append(del);
+        row.addEventListener('click', () => {
+          ui.scopeMaskId = m.id;
+          if (!ROOT_TABS.find(r => r.id === ui.rootTab)?.maskOk) { ui.rootTab = 'tone'; ui.navStack = []; }
+          const d = currentDrill();
+          if (d && (d.mode === 'filter' || d.mode === 'curve')) ui.navStack = [];
+          if (d && d.mode === 'tone' && !TONE_L2.find(x => x.id === ui.toneL2)?.maskOk) ui.toneL2 = 'light';
+          closePopups(); renderAll(false);
+        });
+        list.append(row);
+      });
+    }
+    const footer = document.createElement('div'); footer.className = 'mask-add-footer';
+    footer.innerHTML = `<div class="mask-sec-title" style="padding:0 0 6px">+ 添加局部蒙版</div>`;
+    const grid = document.createElement('div'); grid.className = 'mask-add-grid';
+    [['radial','径向渐变',0.5,0.45,0.36,0.34],['linear','线性渐变',0.5,0.42,0.5,0.5],['brush','画笔涂抹',0.5,0.52,0.25,0.25],['face','智能人脸',0.5,0.44,0.22,0.22]].forEach(([tp, lbl, cx, cy, rx, ry]) => {
+      const btn = document.createElement('button'); btn.className = 'mask-add-btn';
+      btn.innerHTML = `<span style="width:14px;height:14px">${svgIcon(tp)}</span><span>${lbl}</span>`;
+      btn.addEventListener('click', () => {
+        const mk = {
+          id: 'm_' + Date.now(), name: `${lbl} ${doc.masks.length + 1}`, type: tp, enabled: true, inverted: false,
+          feather: 70, opacity: 100, cx, cy, rx, ry,
+          strokes: tp === 'brush' ? [] : [],
+          tone: DEFAULT_TONE(),
+        };
+        if (tp === 'face') { mk.tone.exposure = 40; mk.tone.shadows = 20; }
+        doc.masks.push(mk); ui.scopeMaskId = mk.id; closePopups(); enterMaskRoom(true);
+      });
+      grid.append(btn);
+    });
+    footer.append(grid); pop.append(list, footer);
+    bg.classList.add('show'); pop.classList.add('show');
+  }
+
+  function closePopups() {
+    document.getElementById('popupBackdrop').classList.remove('show');
+    document.getElementById('maskPopup').classList.remove('show');
+    document.getElementById('moreMenu').classList.remove('show');
+    document.getElementById('historyDrawer').classList.remove('show');
+  }
+
+  function enterMaskRoom(alreadyMutated) {
+    ui.maskRoom = true;
+    ui.maskRoomSnapshot = alreadyMutated ? deepClone(history[histIdx].snap) : deepClone(doc);
+    const m = doc.masks.find(x => x.id === ui.scopeMaskId);
+    ui.maskBrushMode = 'paint';
+    ui.maskRangeParam = (m && m.type === 'brush') ? 'size' : 'feather';
+    ui.zoom = 1; ui.panX = 0; ui.panY = 0;
+    ui.lastNavAnim = 'drill-in';
+    renderAll(true);
+  }
+  function exitMaskRoom(commit) {
+    const m = doc.masks.find(x => x.id === ui.scopeMaskId);
+    if (!commit) {
+      doc = deepClone(ui.maskRoomSnapshot);
+      brushCache.clear();
+      if (!doc.masks.some(x => x.id === ui.scopeMaskId)) ui.scopeMaskId = null;
+      ui.maskRoom = false; ui.maskRoomSnapshot = null; ui.lastNavAnim = 'drill-out';
+      renderAll(true);
+      showToast('已取消蒙版范围修改');
+      return;
+    }
+    // If user chose brush without painting anything yet, seed a gentle center stroke so it works immediately
+    if (m && m.type === 'brush' && (!m.strokes || m.strokes.length === 0)) {
+      m.strokes = [{ x: 0.5, y: 0.45, r: ui.maskBrushSize, erase: false }];
+      brushCache.delete(m.id);
+    }
+    pushHistory('蒙版选区');
+    ui.maskRoom = false; ui.maskRoomSnapshot = null;
+    // Immediately jump into this mask's Light -> Exposure slider so the user can adjust the masked area in 1 second!
+    ui.rootTab = 'tone';
+    ui.toneL2 = 'light';
+    ui.toneL3Key.light = 'exposure';
+    ui.navStack = [{ mode: 'tone', snapshot: deepClone(doc) }];
+    ui.lastNavAnim = 'drill-in';
+    renderAll(true);
+    // Brief fade-out flash of red mask so user visually connects mask area -> slider!
+    ui.maskFlashAlpha = 0.36;
+    const fadeStart = performance.now();
+    const fadeTick = (now) => {
+      const p = Math.min(1, (now - fadeStart) / 650);
+      ui.maskFlashAlpha = 0.36 * (1 - p);
+      renderPhoto();
+      if (p < 1) requestAnimationFrame(fadeTick);
+    };
+    requestAnimationFrame(fadeTick);
+    showToast(`已锁定「${m ? m.name : '蒙版'}」，拖动滑杆即可局部调色`);
+  }
+
+  // ===== INTERACTIVE MASK GIZMO ON CANVAS (Direct Finger Paint / Drag Radial / Drag Linear!) =====
+  function renderMaskGizmo() {
+    const gz = document.getElementById('maskGizmo');
+    const hint = document.getElementById('maskHintBanner');
+    if (!ui.maskRoom || !ui.scopeMaskId) {
+      gz.classList.remove('show'); gz.innerHTML = '';
+      hint.classList.remove('show');
+      return;
+    }
+    const m = doc.masks.find(x => x.id === ui.scopeMaskId);
+    if (!m) { gz.classList.remove('show'); hint.classList.remove('show'); return; }
+    gz.classList.add('show');
+    hint.classList.add('show');
+    const accent = getComputedStyle(document.getElementById('appRoot')).getPropertyValue('--accent').trim();
+
+    if (m.type === 'brush') {
+      hint.textContent = ui.maskBrushMode === 'paint' ? '手指直接在照片上涂抹选区，点右下 ✓ 开始调色' : '手指直接在照片上擦除红膜';
+      gz.innerHTML = '';
+      return;
+    }
+    if (m.type === 'radial' || m.type === 'face') {
+      hint.textContent = '拖中心圆点移动范围 · 拖边缘手柄缩放大小 · 点 ✓ 调色';
+      const cx = (m.cx * 100).toFixed(2), cy = (m.cy * 100).toFixed(2);
+      const rx = (m.rx * 100).toFixed(2), ry = (m.ry * 100).toFixed(2);
+      const hx = ((m.cx + m.rx) * 100).toFixed(2), hy = ((m.cy + m.ry) * 100).toFixed(2);
+      gz.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none">
+        <ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="rgba(255,255,255,0.9)" stroke-width="0.6" stroke-dasharray="2 1.5"/>
+        <circle cx="${cx}" cy="${cy}" r="2.8" fill="${accent}" stroke="#fff" stroke-width="0.7"/>
+        <circle cx="${hx}" cy="${cy}" r="2.2" fill="#fff" stroke="#000" stroke-width="0.5"/>
+        <circle cx="${cx}" cy="${hy}" r="2.2" fill="#fff" stroke="#000" stroke-width="0.5"/>
+      </svg>`;
+      return;
+    }
+    if (m.type === 'linear') {
+      hint.textContent = '上下拖中线移位置 · 拖虚线调羽化宽度 · 点 ✓ 调色';
+      const cy = (m.cy * 100).toFixed(2);
+      const span = Math.max(4, (m.feather / 100) * 55);
+      const yTop = Math.max(0, m.cy * 100 - span).toFixed(2);
+      const yBot = Math.min(100, m.cy * 100 + span).toFixed(2);
+      gz.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none">
+        <line x1="0" y1="${yTop}" x2="100" y2="${yTop}" stroke="rgba(255,255,255,0.65)" stroke-width="0.5" stroke-dasharray="2 1.5"/>
+        <line x1="0" y1="${cy}" x2="100" y2="${cy}" stroke="#fff" stroke-width="0.7"/>
+        <line x1="0" y1="${yBot}" x2="100" y2="${yBot}" stroke="rgba(255,255,255,0.65)" stroke-width="0.5" stroke-dasharray="2 1.5"/>
+        <circle cx="50" cy="${cy}" r="2.8" fill="${accent}" stroke="#fff" stroke-width="0.7"/>
+        <circle cx="50" cy="${yBot}" r="2.1" fill="#fff" stroke="#000" stroke-width="0.5"/>
+      </svg>`;
+    }
+  }
+
+  // Bind direct finger manipulation on #maskGizmo!
+  (() => {
+    const gz = document.getElementById('maskGizmo');
+    gz.addEventListener('pointerdown', (e) => {
+      if (!ui.maskRoom || !ui.scopeMaskId) return;
+      const m = doc.masks.find(x => x.id === ui.scopeMaskId);
+      if (!m) return;
+      e.preventDefault(); e.stopPropagation();
+      gz.setPointerCapture(e.pointerId);
+      const rect = gz.getBoundingClientRect();
+      const norm = (ev) => ({
+        x: Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height)),
+      });
+      const p0 = norm(e);
+      let dragMode = 'move';
+      if (m.type === 'brush') {
+        dragMode = 'paint';
+        if (!m.strokes) m.strokes = [];
+        m.strokes.push({ x: p0.x, y: p0.y, r: ui.maskBrushSize, erase: ui.maskBrushMode === 'erase' });
+        brushCache.delete(m.id);
+        scheduleRender();
+      } else if (m.type === 'radial' || m.type === 'face') {
+        const dRight = Math.hypot(p0.x - (m.cx + m.rx), p0.y - m.cy);
+        const dBot = Math.hypot(p0.x - m.cx, p0.y - (m.cy + m.ry));
+        if (dRight < 0.12) dragMode = 'rx';
+        else if (dBot < 0.12) dragMode = 'ry';
+        else dragMode = 'move';
+      } else if (m.type === 'linear') {
+        const span = Math.max(0.04, (m.feather / 100) * 0.55);
+        if (Math.abs(p0.y - (m.cy + span)) < 0.08 || Math.abs(p0.y - (m.cy - span)) < 0.08) dragMode = 'feather';
+        else dragMode = 'moveY';
+      }
+      const orig = { cx: m.cx, cy: m.cy, rx: m.rx, ry: m.ry, feather: m.feather };
+
+      const onMove = (ev) => {
+        const p = norm(ev);
+        if (dragMode === 'paint') {
+          const last = m.strokes[m.strokes.length - 1];
+          if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 0.015) {
+            m.strokes.push({ x: p.x, y: p.y, r: ui.maskBrushSize, erase: ui.maskBrushMode === 'erase' });
+            brushCache.delete(m.id);
+            scheduleRender();
+          }
+        } else if (dragMode === 'move') {
+          m.cx = Math.max(0.05, Math.min(0.95, orig.cx + (p.x - p0.x)));
+          m.cy = Math.max(0.05, Math.min(0.95, orig.cy + (p.y - p0.y)));
+          scheduleRender();
+        } else if (dragMode === 'rx') {
+          m.rx = Math.max(0.08, Math.min(0.75, Math.abs(p.x - m.cx)));
+          scheduleRender();
+        } else if (dragMode === 'ry') {
+          m.ry = Math.max(0.08, Math.min(0.75, Math.abs(p.y - m.cy)));
+          scheduleRender();
+        } else if (dragMode === 'moveY') {
+          m.cy = Math.max(0.08, Math.min(0.92, orig.cy + (p.y - p0.y)));
+          scheduleRender();
+        } else if (dragMode === 'feather') {
+          m.feather = Math.round(Math.max(5, Math.min(100, (Math.abs(p.y - m.cy) / 0.55) * 100)));
+          scheduleRender();
+          renderFloatingDeck();
+        }
+      };
+      const onUp = () => {
+        gz.removeEventListener('pointermove', onMove);
+        gz.removeEventListener('pointerup', onUp);
+        gz.removeEventListener('pointercancel', onUp);
+      };
+      gz.addEventListener('pointermove', onMove);
+      gz.addEventListener('pointerup', onUp);
+      gz.addEventListener('pointercancel', onUp);
+    });
+  })();
+
+  function updateTopBar() {
+    // Keep top bar clean & consistent — Mask Range confirm/cancel now live in the bottom bar [×]/[✓]!
+    document.getElementById('tbNormalLeft').style.display = 'flex';
+    document.getElementById('tbNormalRight').style.display = 'flex';
+    document.getElementById('tbRoomLeft').style.display = 'none';
+    document.getElementById('tbRoomTitle').style.display = 'none';
+    document.getElementById('tbRoomRight').style.display = 'none';
+    document.getElementById('btnUndo').disabled = histIdx <= 0 || ui.navStack.length > 0 || ui.maskRoom;
+    document.getElementById('btnRedo').disabled = histIdx >= history.length - 1 || ui.navStack.length > 0 || ui.maskRoom;
+    document.getElementById('actPaste').disabled = !clipboard;
+  }
+
+  function renderUI(animate = true) {
+    renderContextBar();
+    renderFloatingDeck();
+    renderUpperStrip(animate);
+    renderBottomBar(animate);
+    updateTopBar();
+    ui.lastNavAnim = null;
+  }
+  function renderAll(animate = true) { renderUI(animate); scheduleRender(); }
+
+  // ===== 12. CANVAS MULTI-TOUCH PINCH ZOOM + AUTO-HIDE CHROME =====
+  const stage = document.getElementById('canvasStage'), trEl = document.getElementById('canvasTransform');
+  let hideTimer = null, stageLastTap = 0;
+  const activePointers = new Map();
+  let pinchStartDist = 0, pinchStartZoom = 1, panStartX = 0, panStartY = 0, panOrigX = 0, panOrigY = 0, didDrag = false;
+
+  function setGestureHiding(hidden) {
+    ui.gestureHiding = hidden;
+    document.getElementById('contextBar').classList.toggle('gesture-hidden', hidden);
+    document.getElementById('floatingDeck').classList.toggle('gesture-hidden', hidden);
+    const zp = document.getElementById('zoomPill');
+    zp.textContent = Math.round(ui.zoom * 100) + '%';
+    zp.classList.toggle('show', ui.zoom > 1.02 || hidden);
+  }
+
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.hist-box')) return;
+    stage.setPointerCapture(e.pointerId);
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    didDrag = false;
+    if (activePointers.size === 1) {
+      panStartX = e.clientX; panStartY = e.clientY; panOrigX = ui.panX; panOrigY = ui.panY;
+    } else if (activePointers.size === 2) {
+      const pts = [...activePointers.values()];
+      pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      pinchStartZoom = ui.zoom; didDrag = true; trEl.classList.add('no-anim');
+      clearTimeout(hideTimer); setGestureHiding(true);
+    }
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.size === 2 && ui.rootTab !== 'crop') {
+      const pts = [...activePointers.values()], dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (pinchStartDist > 10) {
+        ui.zoom = Math.max(1, Math.min(4, pinchStartZoom * (dist / pinchStartDist)));
+        if (ui.zoom <= 1.01) { ui.zoom = 1; ui.panX = 0; ui.panY = 0; }
+        applyCanvasTransform(); setGestureHiding(true);
+      }
+    } else if (activePointers.size === 1 && ui.zoom > 1.02) {
+      const dx = e.clientX - panStartX, dy = e.clientY - panStartY;
+      if (Math.hypot(dx, dy) > 5) {
+        didDrag = true; trEl.classList.add('no-anim');
+        ui.panX = Math.max(-260, Math.min(260, panOrigX + dx));
+        ui.panY = Math.max(-320, Math.min(320, panOrigY + dy));
+        applyCanvasTransform(); clearTimeout(hideTimer); setGestureHiding(true);
+      }
+    }
+  });
+  function onStagePointerEnd(e) {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) {
+      trEl.classList.remove('no-anim');
+      if (ui.gestureHiding) { clearTimeout(hideTimer); hideTimer = setTimeout(() => setGestureHiding(false), 320); }
+      if (!didDrag && !ui.maskRoom && ui.rootTab !== 'crop') {
+        const now = Date.now();
+        if (now - stageLastTap < 300) {
+          stageLastTap = 0;
+          if (ui.zoom > 1.05) { ui.zoom = 1; ui.panX = 0; ui.panY = 0; } else ui.zoom = 2.25;
+          applyCanvasTransform(); setGestureHiding(true);
+          clearTimeout(hideTimer); hideTimer = setTimeout(() => setGestureHiding(false), 500);
+        } else {
+          stageLastTap = now;
+          setTimeout(() => {
+            if (stageLastTap === now) {
+              ui.fullscreen = !ui.fullscreen;
+              document.getElementById('topBar').classList.toggle('hidden-chrome', ui.fullscreen);
+              document.getElementById('bottomStack').classList.toggle('hidden-chrome', ui.fullscreen);
+            }
+          }, 305);
+        }
+      }
+    }
+  }
+  stage.addEventListener('pointerup', onStagePointerEnd);
+  stage.addEventListener('pointercancel', onStagePointerEnd);
+
+  // Hold-to-Compare
+  const cmpBtn = document.getElementById('btnCompare');
+  const setCompare = (on) => {
+    ui.comparing = on; cmpBtn.classList.toggle('pressed', on);
+    document.getElementById('comparePill').classList.toggle('show', on);
+    scheduleRender();
+  };
+  cmpBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); cmpBtn.setPointerCapture(e.pointerId); haptic(5); setCompare(true); });
+  cmpBtn.addEventListener('pointerup', () => setCompare(false));
+  cmpBtn.addEventListener('pointercancel', () => setCompare(false));
+
+  // Toolbar & Menus
+  const fileInput = document.getElementById('fileInput');
+  document.getElementById('btnPickPhoto').addEventListener('click', () => fileInput.click());
+  document.getElementById('actPickPhoto').addEventListener('click', () => { closePopups(); fileInput.click(); });
+  fileInput.addEventListener('change', (e) => { const f = e.target.files?.[0]; if (f) loadUserPhoto(f); fileInput.value = ''; });
+
+  document.getElementById('actSwitchSample').addEventListener('click', () => {
+    ui.sampleIdx = (ui.sampleIdx + 1) % SAMPLES.length;
+    const s = SAMPLES[ui.sampleIdx]; document.getElementById('sampleTag').textContent = s.label;
+    generateSample(s.id); closePopups(); renderAll(false); showToast(`已切换样片：${s.label}`);
+  });
+  document.getElementById('actSwitchTheme').addEventListener('click', () => {
+    ui.goldTheme = !ui.goldTheme;
+    const root = document.getElementById('appRoot');
+    if (ui.goldTheme) root.removeAttribute('data-theme'); else root.setAttribute('data-theme', 'ink-teal');
+    document.getElementById('themeTag').textContent = ui.goldTheme ? '像素金' : '墨青';
+    closePopups(); renderUI(false); showToast(ui.goldTheme ? '已切换为像素金强调色' : '已切换为若图墨青强调色');
+  });
+
+  document.getElementById('btnUndo').addEventListener('click', () => { if (histIdx > 0) { histIdx--; doc = deepClone(history[histIdx].snap); haptic(5); renderAll(false); showToast(`已撤回：${history[histIdx].label}`); } });
+  document.getElementById('btnRedo').addEventListener('click', () => { if (histIdx < history.length - 1) { histIdx++; doc = deepClone(history[histIdx].snap); haptic(5); renderAll(false); showToast(`已重做：${history[histIdx].label}`); } });
+  document.getElementById('btnHistory').addEventListener('click', () => {
+    const list = document.getElementById('historyList'); list.innerHTML = '';
+    history.forEach((h, i) => {
+      const b = document.createElement('button'); b.className = 'hist-item' + (i === histIdx ? ' current' : '');
+      b.innerHTML = `<span>${i + 1}. ${h.label}</span><span>${i === histIdx ? '当前' : ''}</span>`;
+      b.addEventListener('click', () => { histIdx = i; doc = deepClone(h.snap); closePopups(); renderAll(false); });
+      list.append(b);
+    });
+    document.getElementById('popupBackdrop').classList.add('show');
+    document.getElementById('historyDrawer').classList.add('show');
+  });
+  document.getElementById('btnCloseHistory').addEventListener('click', closePopups);
+  document.getElementById('btnMore').addEventListener('click', () => { document.getElementById('popupBackdrop').classList.add('show'); document.getElementById('moreMenu').classList.toggle('show'); });
+  document.getElementById('popupBackdrop').addEventListener('click', closePopups);
+  document.getElementById('actCopy').addEventListener('click', () => { clipboard = deepClone({ tone: doc.tone, filter: doc.filter, masks: doc.masks }); closePopups(); updateTopBar(); showToast('已复制调色与蒙版'); });
+  document.getElementById('actPaste').addEventListener('click', () => { if (!clipboard) return; doc.tone = deepClone(clipboard.tone); doc.filter = deepClone(clipboard.filter); doc.masks = deepClone(clipboard.masks); pushHistory('粘贴参数'); closePopups(); renderAll(false); showToast('已粘贴参数'); });
+  document.getElementById('actResetAll').addEventListener('click', () => { doc = DEFAULT_DOC(); ui.scopeMaskId = null; ui.navStack = []; pushHistory('复位全部'); closePopups(); renderAll(false); showToast('已复位全部调整'); });
+  document.getElementById('btnDone').addEventListener('click', () => { haptic(10); showToast('已保存当前无损编辑快照'); });
+
+  document.getElementById('btnRoomCancel').addEventListener('click', () => exitMaskRoom(false));
+  document.getElementById('btnRoomConfirm').addEventListener('click', () => exitMaskRoom(true));
+  document.getElementById('btnRoomReset').addEventListener('click', () => {
+    const m = doc.masks.find(x => x.id === ui.scopeMaskId);
+    if (m) { m.feather = 70; m.opacity = 100; m.inverted = false; renderAll(false); showToast('已还原蒙版范围'); }
+  });
+  document.getElementById('btnHistToggle').addEventListener('click', () => {
+    ui.showHist = !ui.showHist;
+    document.getElementById('histBox').classList.toggle('show', ui.showHist);
+    document.getElementById('btnHistToggle').classList.toggle('pressed', ui.showHist);
+    if (ui.showHist) scheduleRender();
+  });
+
+  generateSample('portrait');
+  renderAll(false);
+})();
+</script>
+</body>
+</html>

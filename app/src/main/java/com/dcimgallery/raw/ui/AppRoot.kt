@@ -530,11 +530,16 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                             if (showsRecentlyDeleted) pendingPurge = recentlyDeleted.items.filter { it.photo.uri == photo.uri }
                             else pendingDelete = listOf(photo)
                         },
-                        onQuickDelete = { photo, onVerified, onRejected ->
-                            confirmDeletion(listOf(photo), showManagementHint = false,
-                                onRejected = onRejected, onQuickRemoval = { target, systemConsent ->
-                                    onVerified(target, systemConsent && !canManageMedia())
-                                })
+                        onStageQuickDelete = { photo, targetUri ->
+                            viewModel.stageQuickDelete(photo, targetUri)
+                        },
+                        onCommitQuickDelete = { photo ->
+                            if (Build.VERSION.SDK_INT <= 28 && photo.source == "local" &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                                confirmDeletion(listOf(photo), showManagementHint = false)
+                            } else {
+                                viewModel.commitQuickDeleteAsync(photo)
+                            }
                         },
                         onEnsureToneEngine = viewModel::ensureToneEngine,
                         onTonePanelDone = { if (editingUri == null) viewModel.renderToneFullDisplay(it) },
@@ -592,21 +597,25 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
             )
         }
         if (showSaveOptions && editingUri != null) {
-            PhotoActionSheet("保存编辑", onDismiss = { showSaveOptions = false }) { colors, close ->
-                Text("覆盖会写回原文件。格式不支持覆盖时，将另存为 JPEG。", color = colors.muted)
-                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PhotoSheetButton("覆盖原图", colors.ink, colors.neutral) { close { saveEditorPhoto(false) } }
-                    PhotoSheetButton("另存 JPEG", StudioColors.OnAccent, StudioColors.Accent) { close { saveEditorPhoto(true) } }
+            com.dcimgallery.raw.ui.theme.EditorDarkroomTheme {
+                PhotoActionSheet("保存编辑", onDismiss = { showSaveOptions = false }) { colors, close ->
+                    Text("覆盖会写回原文件。格式不支持覆盖时，将另存为 JPEG。", color = colors.muted)
+                    Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PhotoSheetButton("覆盖原图", colors.ink, colors.neutral) { close { saveEditorPhoto(false) } }
+                        PhotoSheetButton("另存 JPEG", StudioColors.OnAccent, StudioColors.Accent) { close { saveEditorPhoto(true) } }
+                    }
                 }
             }
         }
         editCopyReason?.let { reason ->
-            PhotoActionSheet("无法覆盖原图", onDismiss = viewModel::dismissEditCopyChoice) { colors, close ->
-                Text(reason, color = colors.muted)
-                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PhotoSheetButton("继续编辑", colors.ink, colors.neutral) { close(viewModel::dismissEditCopyChoice) }
-                    PhotoSheetButton("另存 JPEG", StudioColors.OnAccent, StudioColors.Accent) {
-                        close(viewModel::confirmEditCopy)
+            com.dcimgallery.raw.ui.theme.EditorDarkroomTheme {
+                PhotoActionSheet("无法覆盖原图", onDismiss = viewModel::dismissEditCopyChoice) { colors, close ->
+                    Text(reason, color = colors.muted)
+                    Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PhotoSheetButton("继续编辑", colors.ink, colors.neutral) { close(viewModel::dismissEditCopyChoice) }
+                        PhotoSheetButton("另存 JPEG", StudioColors.OnAccent, StudioColors.Accent) {
+                            close(viewModel::confirmEditCopy)
+                        }
                     }
                 }
             }

@@ -32,10 +32,11 @@ sources = [src / p for p in ['core/geometry/PhotoGeometry.kt', 'core/tone/TonePa
     'data/scan/DirectoryAlbumNames.kt',
     'data/repo/IncrementalIndex.kt',
     'core/media/DeletionSession.kt', 'core/media/GallerySelectionRange.kt',
-    'core/tone/AdaptiveLooks.kt', 'core/tone/FaceLightTone.kt']]
+    'core/tone/AdaptiveLooks.kt', 'core/tone/FaceLightTone.kt',
+    'ui/EditorNavigation.kt', 'ui/EditorSliderMapping.kt', 'ui/ToneControls.kt']]
 checks = ['PhotoGeometryCheck', 'MaskGeometryCheck', 'PhotoEditClipboardCheck', 'ToneEffectsCheck',
     'HistogramCheck', 'TonePreviewSchedulerCheck', 'GalleryLoadingCheck', 'PhotoDeletionCheck',
-    'GallerySelectionCheck', 'AdaptiveLooksCheck']
+    'GallerySelectionCheck', 'AdaptiveLooksCheck', 'ToneControlsCheck', 'EditorInteractionCheck']
 sources += [root / 'scripts' / f'{name}.kt' for name in checks]
 target = output / 'checks.jar'
 subprocess.run([java, '-cp', os.pathsep.join(compiler), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',

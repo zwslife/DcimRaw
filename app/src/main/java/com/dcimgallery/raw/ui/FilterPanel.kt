@@ -233,7 +233,7 @@ internal class FilterPreviews(private val sample: Bitmap, private val luts: Cube
     }
 }
 
-private suspend fun buildFilterSample(source: Bitmap, geometry: PhotoGeometry): Bitmap =
+internal suspend fun buildFilterSample(source: Bitmap, geometry: PhotoGeometry): Bitmap =
     withContext(Dispatchers.Default) {
         val framed = PhotoGeometryRenderer.render(source, geometry)
         try {

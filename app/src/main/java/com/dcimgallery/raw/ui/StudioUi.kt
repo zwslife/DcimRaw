@@ -70,6 +70,8 @@ object StudioColors {
         @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant
     val Accent: Color
         @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+    val AccentText: Color
+        @Composable @ReadOnlyComposable get() = if (LocalDarkAppearance.current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
     val OnAccent: Color
         @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onPrimary
     val Tint: Color
@@ -108,7 +110,7 @@ internal fun StudioPillButton(label: String, onClick: () -> Unit, modifier: Modi
     val foreground = when {
         destructive -> StudioColors.Danger
         filled -> StudioColors.OnAccent
-        else -> StudioColors.Accent
+        else -> StudioColors.AccentText
     }
     val glass = galleryControlFill(LocalDarkAppearance.current)
     val background = when {
@@ -249,8 +251,9 @@ internal fun FloatingToolbarAction(symbol: StudioSymbol, label: String, onClick:
         modifier.widthIn(min = 40.dp).height(touchHeight).studioPressable(enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        if (active) Box(Modifier.size(28.dp).galleryGlass(StudioColors.Accent.copy(alpha = .68f), insetHighlight = true))
-        Icon(painterResource(symbol.toolbarResource), label, Modifier.size(iconSize), tint = tint)
+        if (active) Box(Modifier.size(28.dp).galleryGlass(StudioColors.Accent.copy(alpha = .92f), insetHighlight = true))
+        Icon(painterResource(symbol.toolbarResource), label, Modifier.size(iconSize),
+            tint = if (active) StudioColors.OnAccent else tint)
     }
 }
 

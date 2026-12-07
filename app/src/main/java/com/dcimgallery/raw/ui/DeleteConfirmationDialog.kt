@@ -37,7 +37,7 @@ internal fun DeleteConfirmationDialog(
 @Composable
 internal fun MediaManagementDialog(onAuthorize: () -> Unit, onSkip: () -> Unit, onDismiss: () -> Unit) {
     PhotoActionSheet("免去重复系统授权", onDismiss) { colors, close ->
-        Text("在接下来的系统设置中，允许若图管理媒体。授权后，删除系统相册的照片或视频无需逐次进行系统确认。使用删除按钮时仍会显示若图的确认弹窗。\n\n此权限用于您主动发起的删除操作，可随时在系统设置中撤销。也可暂不授权，继续逐次确认。",
+        Text("在接下来的系统设置中，允许糖水片管理媒体。授权后，删除系统相册的照片或视频无需逐次进行系统确认。使用删除按钮时仍会显示糖水片的确认弹窗。\n\n此权限用于您主动发起的删除操作，可随时在系统设置中撤销。也可暂不授权，继续逐次确认。",
             Modifier.padding(bottom = 16.dp), color = colors.muted, fontSize = 14.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PhotoSheetButton("暂不授权", colors.ink, colors.neutral) { close(onSkip) }
