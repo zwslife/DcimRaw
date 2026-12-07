@@ -28,7 +28,7 @@ internal class CubeLuts(private val assets: AssetManager) {
 
     fun apply(bitmap: Bitmap, filter: FilterSelection?): Boolean {
         if (filter == null || !filter.hasEffect) return true
-        val cube = tables.get(filter.id) ?: return false
+        val cube = tables.get(FilterCatalog.canonicalId(filter.id)) ?: return false
         return RawDecoder.applyCubeLut(bitmap, cube.size, cube.domain, cube.rgb,
             filter.strength.coerceAtMost(100) / 100f)
     }

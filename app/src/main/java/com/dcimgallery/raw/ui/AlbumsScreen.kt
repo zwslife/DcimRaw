@@ -53,16 +53,17 @@ internal fun GalleryHomeTabs(albums: Boolean, onSelect: (Boolean) -> Unit, modif
     val dark = LocalDarkAppearance.current
     val ink = galleryControlInk(dark)
     val accent = MaterialTheme.colorScheme.primary
+    val onAccent = MaterialTheme.colorScheme.onPrimary
     val position by animateFloatAsState(if (albums) 1f else 0f,
         tween(255, easing = FastOutSlowInEasing), label = "照片和相册切换")
     FloatingToolbar(modifier.navigationBarsPadding().padding(bottom = 8.dp).selectableGroup(),
         fill = galleryControlFill(dark), horizontalInset = 0.dp, verticalInset = 0.dp) {
         Box(Modifier.padding(4.dp)) {
             Box(Modifier.offset { IntOffset(((HomeTabWidth + HomeTabGap) * position).roundToPx(), 0) }
-                .size(HomeTabWidth, HomeTabHeight).galleryGlass(accent.copy(alpha = .68f), insetHighlight = true))
+                .size(HomeTabWidth, HomeTabHeight).galleryGlass(accent.copy(alpha = .94f), insetHighlight = true))
             Row(horizontalArrangement = Arrangement.spacedBy(HomeTabGap)) {
-                GalleryHomeTab("照片", StudioSymbol.Images, !albums, lerp(ink, accent, 1f - position)) { onSelect(false) }
-                GalleryHomeTab("相册", StudioSymbol.FolderOpen, albums, lerp(ink, accent, position)) { onSelect(true) }
+                GalleryHomeTab("照片", StudioSymbol.Images, !albums, lerp(ink, onAccent, 1f - position)) { onSelect(false) }
+                GalleryHomeTab("相册", StudioSymbol.FolderOpen, albums, lerp(ink, onAccent, position)) { onSelect(true) }
             }
         }
     }

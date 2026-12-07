@@ -33,18 +33,26 @@ class FilterInstrumentedTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as GalleryApp
 
     @Test fun bundledTablesAreBrowsableAndTransformPixels() = runBlocking<Unit> {
-        val counts = mapOf(FilterCollection.PIXCAKE to 92,
-            FilterCollection.ARCHIVE to 64, FilterCollection.COLORREPS to 48)
+        val counts = mapOf(
+            FilterCollection.PORTRAIT to 32,
+            FilterCollection.CAMERA to 43,
+            FilterCollection.FILM to 37,
+            FilterCollection.CINEMA to 19,
+            FilterCollection.LANDSCAPE to 16,
+            FilterCollection.MOOD to 25,
+            FilterCollection.GUOFENG to 8,
+            FilterCollection.BW to 16,
+        )
         val all = FilterCatalog.choices(FilterCollection.ALL, null)
-        assertEquals(204, all.size)
-        assertEquals(204, all.map { it.id }.toSet().size)
+        assertEquals(196, all.size)
+        assertEquals(196, all.map { it.id }.toSet().size)
         assertEquals(counts, all.groupingBy { it.collection }.eachCount())
-        val featured = FilterCatalog.choices(FilterCollection.PIXCAKE, "热门")
+        val featured = FilterCatalog.choices(FilterCollection.HOT, null)
         assertEquals(7, featured.size)
         for ((collection, count) in counts) {
             val entries = FilterCatalog.choices(collection, null)
             assertEquals(count, entries.size)
-            val groups = FilterCatalog.groups(collection).filterNot { it == "热门" }
+            val groups = FilterCatalog.groups(collection)
             assertEquals(entries.toSet(), groups.flatMap { FilterCatalog.choices(collection, it) }.toSet())
         }
         featured.forEach { assertTrue(it in FilterCatalog.choices(it.collection, it.group)) }
@@ -169,7 +177,7 @@ class FilterInstrumentedTest {
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val repo = RawDecodeRepository(app)
         val ids = listOf("pixcake-ft00000002-v1", "forest-v1",
-            FilterCatalog.choices(FilterCollection.COLORREPS, null).first().id)
+            FilterCatalog.choices(FilterCollection.CAMERA, "其他相机").first().id)
         try {
             input.outputStream().use { assertTrue(source.compress(Bitmap.CompressFormat.PNG, 100, it)) }
             for (id in ids) {

@@ -48,6 +48,7 @@ fun MaskOverlay(
     imageWidth: Int, imageHeight: Int, onCommit: (Int, MaskComponent) -> Unit,
     modifier: Modifier = Modifier,
     editable: Boolean = true,
+    overlayAlpha: Float = 1f,
 ) {
     val latestLayer by rememberUpdatedState(layer)
     val commit by rememberUpdatedState(onCommit)
@@ -151,9 +152,13 @@ fun MaskOverlay(
         val v = MaskViewport.fit(size.width, size.height, imageWidth, imageHeight)
         fun screen(p: MaskPoint) = Offset(v.left + p.x * v.width, v.top + p.y * v.height)
         clipRect(v.left, v.top, v.left + v.width, v.top + v.height) {
-            if (showOverlay) overlay?.let {
-                drawImage(it.asImageBitmap(), dstOffset = IntOffset(v.left.roundToInt(), v.top.roundToInt()),
-                    dstSize = IntSize(v.width.roundToInt().coerceAtLeast(1), v.height.roundToInt().coerceAtLeast(1)))
+            if (showOverlay && overlayAlpha > 0.01f) overlay?.let {
+                drawImage(
+                    it.asImageBitmap(),
+                    dstOffset = IntOffset(v.left.roundToInt(), v.top.roundToInt()),
+                    dstSize = IntSize(v.width.roundToInt().coerceAtLeast(1), v.height.roundToInt().coerceAtLeast(1)),
+                    alpha = overlayAlpha.coerceIn(0f, 1f),
+                )
             }
             draft?.let { part ->
                 val color = if (part.subtract) Color.White.copy(alpha = 0.5f) else Color(0x88FF3B45)

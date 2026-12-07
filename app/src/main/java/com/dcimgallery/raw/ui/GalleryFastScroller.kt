@@ -162,9 +162,9 @@ internal fun GalleryFastScroller(
                     Text(
                         if (dragging) date.orEmpty() else lastDate,
                         Modifier.shadow(5.dp, DateShape)
-                            .background(if (dark) Color(0xFFF8EB96) else Color(0xFFFFF4A6), DateShape)
+                            .background(StudioColors.Accent, DateShape)
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        color = Color(0xFF302B15), fontSize = 14.sp, lineHeight = 19.sp,
+                        color = StudioColors.OnAccent, fontSize = 14.sp, lineHeight = 19.sp,
                         fontWeight = FontWeight(650), maxLines = 1,
                     )
                 }

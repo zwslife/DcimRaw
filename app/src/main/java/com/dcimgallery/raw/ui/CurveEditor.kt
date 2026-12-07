@@ -145,19 +145,23 @@ internal fun CurveEditor(params: ToneParams, onChange: (ToneParams) -> Unit,
             }
             val point = curve.points.getOrNull(selectedPoint)
             Row(Modifier.fillMaxWidth().height(CurvePlotFooterHeight), verticalAlignment = Alignment.CenterVertically) {
+                Text("${names[channel]}通道", fontSize = 11.sp, color = tint,
+                    modifier = Modifier.padding(end = 8.dp))
                 if (point != null) {
                     Text("输入 ${(point.x * 255).roundToInt()} · 输出 ${(point.y * 255).roundToInt()}",
                         fontSize = 10.sp, color = StudioColors.Muted)
+                } else {
+                    Text("点按加点 · 双击删点", fontSize = 10.sp, color = StudioColors.Muted)
                 }
                 Spacer(Modifier.weight(1f))
                 if (selectedPoint > 0 && selectedPoint < curve.points.lastIndex) {
-                    Text("删除点", color = StudioColors.Accent, fontSize = 11.sp, modifier = Modifier.clickable {
+                    Text("删点", color = StudioColors.Accent, fontSize = 11.sp, modifier = Modifier.clickable {
                         gesture(true); update(points().filterIndexed { i, _ -> i != selectedPoint })
                         selectedPoint = -1; gesture(false)
                     }.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
                 val changed = curve != ToneCurve()
-                Text("复位", color = if (changed) StudioColors.Accent else StudioColors.Muted, fontSize = 11.sp,
+                Text("复位本通道", color = if (changed) StudioColors.Accent else StudioColors.Muted, fontSize = 11.sp,
                     modifier = Modifier.clickable(enabled = changed) {
                         update(ToneCurve().points)
                         selectedPoint = -1

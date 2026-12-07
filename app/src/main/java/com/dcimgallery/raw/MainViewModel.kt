@@ -48,6 +48,7 @@ import com.dcimgallery.raw.core.geometry.PhotoGeometry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -123,6 +124,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var previewForward = true
     private val _previewDeletionLanding = MutableStateFlow<PreviewDeletionLanding?>(null)
     internal val previewDeletionLanding = _previewDeletionLanding.asStateFlow()
+    private val _pendingQuickDeletes = MutableStateFlow<Set<String>>(emptySet())
+    private val quickDeleteQueue = Channel<PhotoEntity>(Channel.UNLIMITED)
 
     private val mediaAccess = MutableStateFlow(LocalMediaAccess())
     internal val localMediaPermissions = mediaAccess.asStateFlow()
@@ -133,10 +136,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     private val sourcePhotos =
-        combine(repository.photos, _gallerySource, mediaAccess) { list, source, access ->
+        combine(repository.photos, _gallerySource, mediaAccess, _pendingQuickDeletes) { list, source, access, hidden ->
             val active = source ?: if (access.any) "local" else "external"
             list.filter { item ->
-                item.source == active && (active != "local" || if (item.isVideo) access.videos else access.photos)
+                item.uri !in hidden &&
+                    item.source == active &&
+                    (active != "local" || if (item.isVideo) access.videos else access.photos)
             }
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -690,6 +695,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         checkMediaPermission()
         viewModelScope.launch { observeGalleryContent() }
+        viewModelScope.launch { processQuickDeleteQueue() }
         registerMediaObserver()
         observeExternal()
         rescan()
@@ -1121,6 +1127,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return null
         } finally {
             _exporting.value = false
+        }
+    }
+
+    /** Optimistically removes a quick-deleted photo on the main thread so the pager slides with zero flicker. */
+    fun stageQuickDelete(photo: PhotoEntity, targetUri: String?) {
+        _pendingQuickDeletes.update { it + photo.uri }
+        val remaining = _galleryContent.value.photos.filterNot { it.uri == photo.uri }
+        _galleryContent.update { it.copy(photos = remaining) }
+        _selectedUris.update { it - photo.uri }
+        updatePreviewPhoto(targetUri)
+        settledPhotoUri = targetUri
+        selectedIndex.value = if (targetUri == null) -1 else remaining.indexOfFirst { it.uri == targetUri }
+    }
+
+    /** Queues actual file + DB deletion asynchronously AFTER the quick-delete animation finishes (silent, no toast). */
+    fun commitQuickDeleteAsync(photo: PhotoEntity) {
+        _pendingQuickDeletes.update { it + photo.uri }
+        quickDeleteQueue.trySend(photo)
+    }
+
+    private suspend fun processQuickDeleteQueue() {
+        for (photo in quickDeleteQueue) {
+            var removed = false
+            try {
+                scanJob?.cancelAndJoin()
+                mediaSyncJob?.cancelAndJoin()
+                externalSyncJob?.cancelAndJoin()
+                _scanning.value = false
+                val report = PhotoDeletion(getApplication()).delete(listOf(photo), ::authorizeDeletion) { deleted ->
+                    val systemTrash = if (photo.uri in deleted && photo.usesSystemTrash()) setOf(photo.uri) else emptySet()
+                    repository.remove(deleted, systemTrash)
+                    removed = photo.uri in deleted
+                    _selectedUris.update { it - deleted }
+                    clearDeletedPhotoCaches(listOf(photo).filter { it.uri in deleted })
+                }
+                if (!removed) {
+                    _pendingQuickDeletes.update { it - photo.uri }
+                    if (report.failed.isNotEmpty()) {
+                        toast.value = "未能删除，请检查删除授权或目录写入权限"
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                _pendingQuickDeletes.update { it - photo.uri }
+                throw cancelled
+            } catch (_: Exception) {
+                _pendingQuickDeletes.update { it - photo.uri }
+                toast.value = "删除未完成，请稍后重试"
+            } finally {
+                _deleteAuthorization.value = null
+                deleteConsent = null
+                if (removed) {
+                    val uri = photo.uri
+                    viewModelScope.launch {
+                        withTimeoutOrNull(1_200) {
+                            repository.photos.first { list -> list.none { it.uri == uri } }
+                        }
+                        _pendingQuickDeletes.update { it - uri }
+                    }
+                }
+                if (quickDeleteQueue.isEmpty) {
+                    refreshRecentlyDeleted()
+                    requestLocalSync()
+                }
+            }
         }
     }
 
