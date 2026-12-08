@@ -53,7 +53,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dcimgallery.raw.GalleryApp
 import com.dcimgallery.raw.MainViewModel
+import com.dcimgallery.raw.ui.collage.CollageEditorScreen
 import com.dcimgallery.raw.core.coil.GalleryThumbnail
 import com.dcimgallery.raw.core.exif.ExifInfo
 import com.dcimgallery.raw.core.exif.ExifReader
@@ -190,13 +192,18 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         } else viewModel.deletePhotos(requested, onRejected, onQuickRemoval)
     }
     var pendingExport by remember { mutableStateOf<Pair<PhotoEntity, Boolean>?>(null) }
+    var pendingCollageExport by remember { mutableStateOf<(() -> Unit)?>(null) }
     val exportPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         val request = pendingExport
         pendingExport = null
+        val collageAction = pendingCollageExport
+        pendingCollageExport = null
         if (granted && request != null) {
             if (request.second) viewModel.exportEmbeddedJpeg(request.first) else viewModel.export(request.first)
+        } else if (granted && collageAction != null) {
+            collageAction()
         } else if (!granted) {
             Toast.makeText(context, "未获得存储写入权限，无法导出到相册", Toast.LENGTH_SHORT).show()
         }
@@ -207,6 +214,13 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
             pendingExport = photo to embedded
             exportPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else if (embedded) viewModel.exportEmbeddedJpeg(photo) else viewModel.export(photo)
+    }
+    fun requestCollageExportPermission(onGranted: () -> Unit) {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            pendingCollageExport = onGranted
+            exportPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else onGranted()
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     fun canReadMediaLocation() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
@@ -302,6 +316,9 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     var openingPhoto by remember { mutableStateOf<PhotoOpenOrigin?>(null) }
     var editingOrigin by remember { mutableStateOf<PhotoEditOrigin?>(null) }
     var presentedEditor by remember { mutableStateOf<String?>(null) }
+    var collagePhotos by remember { mutableStateOf<List<PhotoEntity>?>(null) }
+    val collageExporter = remember(viewModel) { viewModel.createCollageExporter() }
+    val galleryApp = remember(context) { context.applicationContext as GalleryApp }
     val editorReturn = remember { Animatable(0f) }
     LaunchedEffect(editingUri, editBusy) {
         if (editingUri == null && !editBusy) editingOrigin = null
@@ -377,7 +394,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize().behindPhotoSheet(!pendingDelete.isNullOrEmpty() || !pendingPurge.isNullOrEmpty() || showMediaManagement)) {
-            val showGallery = !hasEditor || editingOrigin != null || returningFromEditor
+            val showGallery = collagePhotos == null && (!hasEditor || editingOrigin != null || returningFromEditor)
             if (showGallery && !hasAnySource) PermissionScreen(
                 onGrantLocal = { mediaPermissionLauncher.launch(requiredMediaPermissions()) },
                 onPickDirectory = { treeLauncher.launch(null) },
@@ -442,6 +459,23 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                             onDragSelection = viewModel::setSelectedPhotos,
                             onSelectAll = viewModel::selectAllPhotos, onCancelSelection = viewModel::cancelSelection,
                             onDeleteSelected = { pendingDelete = content.photos.filter { it.uri in selectedUris } },
+                            onCollageSelected = {
+                                val byUri = content.photos.associateBy { it.uri }
+                                val ordered = selectedUris.mapNotNull { byUri[it] }
+                                val validPhotos = ordered.filterNot { it.isVideo }
+                                val skippedVideos = ordered.size - validPhotos.size
+                                when {
+                                    validPhotos.size < 2 -> Toast.makeText(context, "请至少选择 2 张照片进行拼图", Toast.LENGTH_SHORT).show()
+                                    validPhotos.size > 9 -> Toast.makeText(context, "最多支持 9 张照片拼图", Toast.LENGTH_SHORT).show()
+                                    else -> {
+                                        if (skippedVideos > 0) {
+                                            Toast.makeText(context, "已自动跳过 $skippedVideos 个视频", Toast.LENGTH_SHORT).show()
+                                        }
+                                        viewModel.cancelSelection()
+                                        collagePhotos = validPhotos
+                                    }
+                                }
+                            },
                             mediaManagementGranted = mediaManagementGranted,
                             onManageMedia = manageDeletion,
                             albumTitle = if (showsRecentlyDeleted) "最近删除" else album?.title,
@@ -563,6 +597,18 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                         }) else null,
                     )
                 }
+            }
+            collagePhotos?.let { selectedForCollage ->
+                CollageEditorScreen(
+                    initialPhotos = selectedForCollage,
+                    availablePhotos = gallery.photos,
+                    editsProvider = { photo -> viewModel.loadPhotoEditsForCollage(photo.uri) },
+                    frameRepository = galleryApp.collageFrames,
+                    exporter = collageExporter,
+                    onRequestExportPermission = ::requestCollageExportPermission,
+                    onSavedToGallery = { viewModel.rescan() },
+                    onClose = { collagePhotos = null },
+                )
             }
             if (editingPhoto != null && editingDecoded != null) PhotoEditorScreen(
                 photo = editingPhoto, decoded = editingDecoded,

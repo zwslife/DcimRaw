@@ -9,6 +9,7 @@ import com.dcimgallery.raw.core.coil.Cr3Fetcher
 import com.dcimgallery.raw.core.coil.Cr3ImageKeyer
 import com.dcimgallery.raw.core.coil.GalleryThumbnailFetcher
 import com.dcimgallery.raw.core.coil.PreviewCache
+import com.dcimgallery.raw.core.collage.FramePackRepository
 import com.dcimgallery.raw.core.raw.DecodedCache
 import com.dcimgallery.raw.core.tone.CubeLuts
 import com.dcimgallery.raw.core.tone.PhotoEditStore
@@ -24,6 +25,7 @@ class GalleryApp : Application(), ImageLoaderFactory {
 
     internal val photoEdits by lazy { PhotoEditStore(this) }
     internal val cubeLuts by lazy { CubeLuts(assets) }
+    internal val collageFrames by lazy { FramePackRepository(this) }
 
     internal val galleryThumbnails by lazy {
         DiskCache.Builder()

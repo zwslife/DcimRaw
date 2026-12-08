@@ -184,6 +184,7 @@ enum class StudioSymbol(val resource: Int, val toolbarResource: Int = resource) 
     Rainbow(R.drawable.studio_rainbow),
     SunDim(R.drawable.studio_sun_dim),
     Frame(R.drawable.studio_frame),
+    Collage(R.drawable.studio_collage),
     Filter(R.drawable.studio_filter),
     Grip(R.drawable.studio_grip),
     CircleOff(R.drawable.studio_circle_off),

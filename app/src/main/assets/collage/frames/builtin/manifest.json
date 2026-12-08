@@ -1,0 +1,349 @@
+{
+  "schemaVersion": 1,
+  "packId": "builtin-default",
+  "packName": "糖水片精选内置相框",
+  "packVersion": 1,
+  "minEngineVersion": 1,
+  "frames": [
+    {
+      "id": "pure-white",
+      "name": "纯白",
+      "subtitle": "干净经典留白",
+      "category": "minimal",
+      "defaults": { "outerPaddingRatio": 0.032, "cellGapRatio": 0.016, "cellCornerRadiusRatio": 0.0 },
+      "background": { "type": "solid", "color": "#FFFFFF" }
+    },
+    {
+      "id": "darkroom-black",
+      "name": "暗房黑",
+      "subtitle": "纯净深黑底",
+      "category": "minimal",
+      "defaults": { "outerPaddingRatio": 0.032, "cellGapRatio": 0.016, "cellCornerRadiusRatio": 0.0 },
+      "background": { "type": "solid", "color": "#0E0F12" }
+    },
+    {
+      "id": "magazine-cover",
+      "name": "时尚封面",
+      "subtitle": "高定刊头与期号",
+      "category": "magazine",
+      "defaults": { "outerPaddingRatio": 0.034, "cellGapRatio": 0.015, "cellCornerRadiusRatio": 0.0 },
+      "background": { "type": "solid", "color": "#FBFBF9" },
+      "headerBand": {
+        "heightRatio": 0.145,
+        "title": "TANGSHUI",
+        "subtitleLeft": "VOL. 12 · WINTER",
+        "subtitleRight": "PHOTOGRAPHY EDITION",
+        "fontStyle": "serif",
+        "textColor": "#141416",
+        "subtitleColor": "#5A5D66",
+        "dividerColor": "#FF161618",
+        "letterSpacingEm": 0.24,
+        "boldTitle": true
+      },
+      "footerBand": {
+        "heightRatio": 0.068,
+        "leftText": "AUTUMN / WINTER COLLECTION",
+        "rightText": "NO. 2026",
+        "fontStyle": "sans",
+        "textColor": "#2B2C30",
+        "dividerColor": "#33141416",
+        "letterSpacingEm": 0.12
+      }
+    },
+    {
+      "id": "magazine-editorial",
+      "name": "画报特辑",
+      "subtitle": "独立杂志留白",
+      "category": "magazine",
+      "defaults": { "outerPaddingRatio": 0.044, "cellGapRatio": 0.02, "cellCornerRadiusRatio": 0.0 },
+      "background": { "type": "gradient", "colors": ["#F7F3EC", "#EFE9DF"], "angleDegrees": 155, "grainAlpha": 0.06 },
+      "headerBand": {
+        "heightRatio": 0.078,
+        "title": "ISSUE 08",
+        "subtitleRight": "SPECIAL FEATURE",
+        "fontStyle": "serif",
+        "textColor": "#2D2A26",
+        "subtitleColor": "#7A7267",
+        "letterSpacingEm": 0.18,
+        "boldTitle": true
+      },
+      "footerBand": {
+        "heightRatio": 0.072,
+        "leftText": "Quiet Light & Afternoon",
+        "rightText": "P. 04",
+        "fontStyle": "serif",
+        "textColor": "#6B6359",
+        "letterSpacingEm": 0.06,
+        "italic": true
+      }
+    },
+    {
+      "id": "kids-doodle",
+      "name": "童趣涂鸦",
+      "subtitle": "奶油波点与彩星",
+      "category": "kids",
+      "defaults": { "outerPaddingRatio": 0.052, "cellGapRatio": 0.032, "cellCornerRadiusRatio": 0.036 },
+      "background": { "type": "solid", "color": "#FFF9E6" },
+      "cellStyle": {
+        "borderWidthRatio": 0.009,
+        "borderColor": "#FFFFFFFF",
+        "shadowRadiusRatio": 0.016,
+        "shadowColor": "#36EBA848"
+      },
+      "headerBand": {
+        "heightRatio": 0.076,
+        "title": "☀ HAPPY LITTLE DAY ★",
+        "fontStyle": "rounded",
+        "textColor": "#FF7B54",
+        "letterSpacingEm": 0.1,
+        "boldTitle": true
+      },
+      "footerBand": {
+        "heightRatio": 0.068,
+        "leftText": "成长小记 · 快乐每一天",
+        "fontStyle": "rounded",
+        "textColor": "#3D7EAA",
+        "letterSpacingEm": 0.08
+      },
+      "ornaments": [
+        { "type": "polkaDots", "colors": ["#B8FFD166", "#A6FF9F9F", "#A68ECAE6", "#A6B5E48C"], "spacingRatio": 0.105, "dotRadiusRatio": 0.0085 },
+        { "type": "decorativeBadge", "anchor": "top_left", "symbol": "★", "color": "#FF9F1C", "sizeRatio": 0.048, "insetRatio": 0.028 },
+        { "type": "decorativeBadge", "anchor": "top_right", "symbol": "✿", "color": "#FF6B8B", "sizeRatio": 0.048, "insetRatio": 0.028 },
+        { "type": "decorativeBadge", "anchor": "bottom_left", "symbol": "✦", "color": "#4EA8DE", "sizeRatio": 0.044, "insetRatio": 0.028 },
+        { "type": "decorativeBadge", "anchor": "bottom_right", "symbol": "☀", "color": "#FFB703", "sizeRatio": 0.048, "insetRatio": 0.028 }
+      ]
+    },
+    {
+      "id": "kids-blocks",
+      "name": "积木派对",
+      "subtitle": "马卡龙彩框圆角",
+      "category": "kids",
+      "defaults": { "outerPaddingRatio": 0.04, "cellGapRatio": 0.024, "cellCornerRadiusRatio": 0.036 },
+      "background": { "type": "solid", "color": "#FFFFFF" },
+      "outerBorder": {
+        "thicknessRatio": 0.032,
+        "colors": ["#FFCAD4", "#FFF3B0", "#BDE0FE", "#C7F9CC"],
+        "angleDegrees": 135,
+        "innerMatColor": "#FFFFFF",
+        "innerMatCornerRadiusRatio": 0.038
+      },
+      "footerBand": {
+        "heightRatio": 0.068,
+        "leftText": "✿  PLAYFUL MOMENTS  ✿",
+        "fontStyle": "rounded",
+        "textColor": "#FF6B8B",
+        "letterSpacingEm": 0.1
+      }
+    },
+    {
+      "id": "cny-vermilion-gold",
+      "name": "朱砂鎏金",
+      "subtitle": "红丝绸与烫金祥纹",
+      "category": "festival",
+      "defaults": { "outerPaddingRatio": 0.044, "cellGapRatio": 0.02, "cellCornerRadiusRatio": 0.004 },
+      "background": {
+        "type": "gradient",
+        "colors": ["#B31E1E", "#881111", "#610A0A"],
+        "angleDegrees": 168,
+        "grainAlpha": 0.07
+      },
+      "outerBorder": {
+        "thicknessRatio": 0.024,
+        "colors": ["#9B1717", "#6B0C0C"],
+        "angleDegrees": 150
+      },
+      "cellStyle": {
+        "borderWidthRatio": 0.0045,
+        "borderColor": "#CCE9C46A"
+      },
+      "headerBand": {
+        "heightRatio": 0.078,
+        "title": "丙午迎春 · 喜乐常安",
+        "fontStyle": "serif",
+        "textColor": "#F4D58D",
+        "letterSpacingEm": 0.24,
+        "boldTitle": true
+      },
+      "footerBand": {
+        "heightRatio": 0.072,
+        "leftText": "岁岁平安 · 新春大吉",
+        "fontStyle": "serif",
+        "textColor": "#F4D58D",
+        "letterSpacingEm": 0.2
+      },
+      "ornaments": [
+        { "type": "doubleLine", "color": "#E9C46A", "insetRatio": 0.014, "doubleGapRatio": 0.009, "strokeRatio": 0.0035 },
+        { "type": "cornerBrackets", "color": "#F4D58D", "insetRatio": 0.026, "sizeRatio": 0.052, "strokeRatio": 0.004, "cornerDot": true }
+      ]
+    },
+    {
+      "id": "cny-festive-lantern",
+      "name": "红运年画",
+      "subtitle": "暖红白边与福印",
+      "category": "festival",
+      "defaults": { "outerPaddingRatio": 0.046, "cellGapRatio": 0.026, "cellCornerRadiusRatio": 0.014 },
+      "background": { "type": "gradient", "colors": ["#CE252D", "#9B131A"], "angleDegrees": 180 },
+      "cellStyle": {
+        "borderWidthRatio": 0.008,
+        "borderColor": "#FFFFF5E1",
+        "shadowRadiusRatio": 0.014,
+        "shadowColor": "#4D460000"
+      },
+      "headerBand": {
+        "heightRatio": 0.076,
+        "title": "万 事 顺 意",
+        "fontStyle": "serif",
+        "textColor": "#FFE49E",
+        "letterSpacingEm": 0.2,
+        "boldTitle": true
+      },
+      "footerBand": {
+        "heightRatio": 0.074,
+        "leftText": "福启新岁 · 阖家欢喜",
+        "fontStyle": "serif",
+        "textColor": "#FFE49E",
+        "letterSpacingEm": 0.18
+      },
+      "ornaments": [
+        { "type": "decorativeBadge", "anchor": "top_left", "symbol": "福", "color": "#9E141B", "fillColor": "#FFE49E", "sizeRatio": 0.054, "insetRatio": 0.024 },
+        { "type": "decorativeBadge", "anchor": "top_right", "symbol": "吉", "color": "#9E141B", "fillColor": "#FFE49E", "sizeRatio": 0.054, "insetRatio": 0.024 }
+      ]
+    },
+    {
+      "id": "film-35mm",
+      "name": "35mm 胶卷",
+      "subtitle": "齿孔与琥珀边印",
+      "category": "film",
+      "defaults": { "outerPaddingRatio": 0.026, "cellGapRatio": 0.02, "cellCornerRadiusRatio": 0.004 },
+      "background": { "type": "solid", "color": "#101012" },
+      "cellStyle": {
+        "borderWidthRatio": 0.003,
+        "borderColor": "#26FFFFFF"
+      },
+      "footerBand": {
+        "heightRatio": 0.056,
+        "leftText": "TANGSHUI 400",
+        "rightText": "01A · 04A",
+        "fontStyle": "mono",
+        "textColor": "#F2A65A",
+        "letterSpacingEm": 0.14
+      },
+      "ornaments": [
+        { "type": "sprockets", "color": "#36FFFFFF", "holeCount": 10 }
+      ]
+    },
+    {
+      "id": "cotton-editorial",
+      "name": "棉麻画册",
+      "subtitle": "水彩纸纹与衬线铭文",
+      "category": "gallery",
+      "defaults": { "outerPaddingRatio": 0.046, "cellGapRatio": 0.02, "cellCornerRadiusRatio": 0.006 },
+      "background": { "type": "gradient", "colors": ["#FAF7F0", "#EFE9DC"], "angleDegrees": 145, "grainAlpha": 0.09 },
+      "cellStyle": {
+        "shadowRadiusRatio": 0.012,
+        "shadowColor": "#24342A1C"
+      },
+      "footerBand": {
+        "heightRatio": 0.082,
+        "leftText": "TANGSHUI STUDIO",
+        "rightText": "DEC · 2026",
+        "fontStyle": "serif",
+        "textColor": "#4A4339",
+        "dividerColor": "#244A4339",
+        "letterSpacingEm": 0.14
+      }
+    },
+    {
+      "id": "walnut-gallery",
+      "name": "胡桃木画廊",
+      "subtitle": "木纹外框与斜面卡纸",
+      "category": "gallery",
+      "defaults": { "outerPaddingRatio": 0.044, "cellGapRatio": 0.02, "cellCornerRadiusRatio": 0.0 },
+      "background": { "type": "solid", "color": "#F6F3EC", "grainAlpha": 0.05 },
+      "outerBorder": {
+        "thicknessRatio": 0.046,
+        "colors": ["#5C3A24", "#3E2414", "#54331E", "#2D180C"],
+        "angleDegrees": 135,
+        "woodGrain": true,
+        "innerMatColor": "#F6F3EC",
+        "innerBevelShadow": true
+      },
+      "cellStyle": {
+        "borderWidthRatio": 0.003,
+        "borderColor": "#40786C5A",
+        "shadowRadiusRatio": 0.008,
+        "shadowColor": "#2E000000"
+      }
+    },
+    {
+      "id": "champagne-gold",
+      "name": "香槟金线框",
+      "subtitle": "法式双线与角花",
+      "category": "gallery",
+      "defaults": { "outerPaddingRatio": 0.048, "cellGapRatio": 0.02, "cellCornerRadiusRatio": 0.004 },
+      "background": { "type": "gradient", "colors": ["#FAF6EE", "#F1E9DA"], "angleDegrees": 160, "grainAlpha": 0.05 },
+      "footerBand": {
+        "heightRatio": 0.068,
+        "leftText": "✦  ATELIER COLLECTION  ✦",
+        "fontStyle": "serif",
+        "textColor": "#9A7835",
+        "letterSpacingEm": 0.18
+      },
+      "ornaments": [
+        { "type": "doubleLine", "color": "#C8A662", "insetRatio": 0.018, "doubleGapRatio": 0.01, "strokeRatio": 0.0032 },
+        { "type": "cornerBrackets", "color": "#C8A662", "insetRatio": 0.03, "sizeRatio": 0.046, "strokeRatio": 0.0035, "cornerDot": true }
+      ]
+    },
+    {
+      "id": "brushed-silver-y2k",
+      "name": "液态银 Y2K",
+      "subtitle": "拉丝钛金属与机能标",
+      "category": "mood",
+      "defaults": { "outerPaddingRatio": 0.038, "cellGapRatio": 0.016, "cellCornerRadiusRatio": 0.0 },
+      "background": {
+        "type": "gradient",
+        "colors": ["#E5E8EE", "#B8BFC9", "#EEF1F6", "#9BA3B0", "#DCE0E8"],
+        "angleDegrees": 135
+      },
+      "cellStyle": {
+        "borderWidthRatio": 0.0045,
+        "borderColor": "#FF1C1E24"
+      },
+      "footerBand": {
+        "heightRatio": 0.062,
+        "leftText": "RAW // SERIES 04",
+        "rightText": "ISO 100",
+        "fontStyle": "mono",
+        "textColor": "#252830",
+        "letterSpacingEm": 0.14
+      },
+      "ornaments": [
+        { "type": "brushedMetalLines", "color": "#20FFFFFF", "stepRatio": 0.011 }
+      ]
+    },
+    {
+      "id": "dreamy-aura",
+      "name": "柔光极光",
+      "subtitle": "桃金丁香胶片雾面",
+      "category": "mood",
+      "defaults": { "outerPaddingRatio": 0.044, "cellGapRatio": 0.024, "cellCornerRadiusRatio": 0.03 },
+      "background": {
+        "type": "gradient",
+        "colors": ["#FBF4F0", "#EFE8F6"],
+        "angleDegrees": 160,
+        "grainAlpha": 0.07,
+        "auraBlobs": [
+          { "centerX": 0.18, "centerY": 0.16, "radiusRatio": 0.62, "color": "#D8FFC6AC" },
+          { "centerX": 0.86, "centerY": 0.28, "radiusRatio": 0.58, "color": "#CCD4BAF5" },
+          { "centerX": 0.42, "centerY": 0.88, "radiusRatio": 0.64, "color": "#D4FFE2B2" }
+        ]
+      },
+      "cellStyle": {
+        "borderWidthRatio": 0.006,
+        "borderColor": "#B8FFFFFF",
+        "shadowRadiusRatio": 0.018,
+        "shadowColor": "#2E60446C"
+      }
+    }
+  ]
+}

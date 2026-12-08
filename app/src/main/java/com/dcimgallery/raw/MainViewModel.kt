@@ -17,6 +17,7 @@ import com.dcimgallery.raw.core.coil.GalleryThumbnail
 import com.dcimgallery.raw.core.coil.PreviewCache
 import com.dcimgallery.raw.core.raw.DecodedCache
 import com.dcimgallery.raw.core.raw.PhotoOverwriteResult
+import com.dcimgallery.raw.core.collage.CollageExporter
 import com.dcimgallery.raw.core.raw.RawDecodeRepository
 import com.dcimgallery.raw.core.raw.RawDecoder
 import com.dcimgallery.raw.core.saf.SafManager
@@ -765,7 +766,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setSelectedPhotos(uris: Set<String>) {
         if (!_deleting.value) {
             _selecting.value = true
-            _selectedUris.value = uris.intersect(visiblePhotos.mapTo(HashSet()) { it.uri })
+            val visible = visiblePhotos.mapTo(HashSet()) { it.uri }
+            _selectedUris.value = uris.filterTo(LinkedHashSet()) { it in visible }
         }
     }
     fun selectAllPhotos() { if (!_deleting.value) _selectedUris.value = visiblePhotos.mapTo(LinkedHashSet()) { it.uri } }
@@ -1095,6 +1097,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 toast.value = reason?.let { "导出失败：$it" } ?: "内嵌 JPEG 已导出到相册（未应用调色）"
             } finally { _exporting.value = false }
         }
+    }
+
+    internal fun createCollageExporter(): CollageExporter =
+        CollageExporter(galleryApp, rawRepository, galleryApp.collageFrames)
+
+    internal suspend fun loadPhotoEditsForCollage(uri: String): PhotoEdits {
+        loadEdits(uri)?.join()
+        return editSnapshot(uri)
     }
 
     fun export(photo: PhotoEntity) {
