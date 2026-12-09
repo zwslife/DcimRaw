@@ -28,6 +28,8 @@ import coil.size.Precision
 import coil.size.Scale
 import com.dcimgallery.raw.core.cr3.Cr3Parser
 import com.dcimgallery.raw.GalleryApp
+import com.dcimgallery.raw.core.frame.PhotoFrameExif
+import com.dcimgallery.raw.core.frame.hasEffect
 import com.dcimgallery.raw.core.media.readScaledVideoFrame
 import com.dcimgallery.raw.core.raw.PhotoFileType
 import com.dcimgallery.raw.core.raw.PhotoFormatProbe
@@ -159,7 +161,17 @@ internal class GalleryThumbnailFetcher private constructor(
                 val bitmap = (if (photo.isVideo) videoFrame() else decodeFallback(fit = edits != null))
                     ?: throw IOException("无法读取媒体缩略图")
                 currentCoroutineContext().ensureActive()
-                val edited = edits?.render(bitmap, app.cubeLuts) ?: bitmap
+                val frameExif = if (edits?.frame.hasEffect == true) {
+                    PhotoFrameExif.readForPhoto(
+                        context = context,
+                        uriString = photo.uri,
+                        isCr3 = photo.hasRawName(),
+                        takenAt = photo.takenAt,
+                        sizeBytes = photo.sizeBytes,
+                        lastModified = photo.lastModified,
+                    )
+                } else null
+                val edited = edits?.render(bitmap, app.cubeLuts, app.photoFrameAssets, frameExif) ?: bitmap
                 val thumbnail = if (model.square) square(edited) else fit(edited)
                 if (edited !== bitmap && edited !== thumbnail) edited.recycle()
                 writes.enqueue(cache, key, thumbnail)

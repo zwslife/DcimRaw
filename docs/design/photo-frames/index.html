@@ -1,0 +1,2179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>DcimRaw（糖水片）· 单图编辑器「相框」功能设计稿 v2</title>
+<style>
+  :root {
+    --bg: #09090b;
+    --page-bg: #050608;
+    --panel: #111215;
+    --panel-elev: #181a1f;
+    --dock: #0d0e11;
+    --card: #16181d;
+    --ink: #f4f5f7;
+    --muted: #8a8f9a;
+    --hair: rgba(255, 255, 255, 0.09);
+    --hair-strong: rgba(255, 255, 255, 0.16);
+    --accent: #ffe050;
+    --accent-dim: rgba(255, 224, 80, 0.15);
+    --accent-ink: #141206;
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+    --serif: "Georgia", "Songti SC", "STSong", "Noto Serif SC", serif;
+    --mono: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--page-bg);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.45;
+    min-height: 100vh;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  button:disabled { opacity: 0.3; cursor: default; }
+
+  /* ====== Studio Header ====== */
+  .studio-header {
+    position: sticky; top: 0; z-index: 60;
+    background: rgba(9, 9, 11, 0.88);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--hair);
+    padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 16px; flex-wrap: wrap;
+  }
+  .brand-block { display: flex; align-items: center; gap: 12px; }
+  .brand-dot {
+    width: 28px; height: 28px; border-radius: 9px;
+    background: linear-gradient(135deg, #ffe050 0%, #f5b922 100%);
+    color: #141206; font-weight: 800; font-size: 14px;
+    display: grid; place-items: center;
+    box-shadow: 0 4px 16px rgba(255, 224, 80, 0.25);
+  }
+  .brand-title { font-size: 15px; font-weight: 700; letter-spacing: 0.01em; }
+  .brand-sub { font-size: 11.5px; color: var(--muted); }
+
+  .toolbar-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .seg-group {
+    display: inline-flex; align-items: center;
+    background: var(--panel); border: 1px solid var(--hair);
+    border-radius: 999px; padding: 3px; gap: 2px;
+  }
+  .seg-btn {
+    height: 28px; padding: 0 11px; border-radius: 999px;
+    font-size: 11.5px; color: var(--muted); font-weight: 500;
+    transition: all .18s var(--ease);
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .seg-btn:hover { color: var(--ink); }
+  .seg-btn.active { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+  .upload-btn {
+    height: 34px; padding: 0 14px; border-radius: 999px;
+    background: rgba(255,255,255,0.08); border: 1px solid var(--hair-strong);
+    color: var(--ink); font-size: 12px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 6px;
+    transition: background .15s, border-color .15s;
+    cursor: pointer;
+  }
+  .upload-btn:hover { background: rgba(255,255,255,0.14); border-color: rgba(255,224,80,0.5); }
+
+  /* ====== Main Workspace Grid ====== */
+  .workspace {
+    max-width: 1580px; margin: 0 auto;
+    padding: 24px 24px 64px;
+    display: grid;
+    grid-template-columns: 428px minmax(0, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+  .workspace.mode-phone {
+    grid-template-columns: 428px;
+    justify-content: center;
+  }
+  .workspace.mode-phone .gallery-column { display: none; }
+  .workspace.mode-gallery {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace.mode-gallery .phone-column { display: none; }
+
+  @media (max-width: 1080px) {
+    .workspace { grid-template-columns: minmax(0, 1fr); padding: 16px; }
+    .phone-column { display: flex; flex-direction: column; align-items: center; position: static !important; }
+  }
+
+  /* ====== Left Column: Interactive Phone Editor Mockup ====== */
+  .phone-column { position: sticky; top: 76px; }
+  .phone-caption {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 10px; padding: 0 6px;
+  }
+  .phone-caption h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+  .phone-caption span { font-size: 11px; color: var(--muted); }
+
+  .phone-shell {
+    width: 412px; height: 836px; max-width: 100%;
+    background: var(--bg);
+    border-radius: 38px;
+    border: 1px solid rgba(255,255,255,0.15);
+    box-shadow: 0 28px 90px rgba(0,0,0,0.8), 0 0 0 6px rgba(255,255,255,0.03);
+    overflow: hidden;
+    display: flex; flex-direction: column;
+    position: relative;
+    user-select: none;
+  }
+
+  /* Layer 1: Darkroom Top Bar */
+  .ed-topbar {
+    height: 52px; padding: 8px 12px 2px;
+    display: flex; align-items: center; justify-content: space-between;
+    flex-shrink: 0; z-index: 20;
+    transition: opacity .22s ease, transform .22s ease;
+  }
+  .ed-topbar.hidden-chrome { opacity: 0; transform: translateY(-10px); pointer-events: none; }
+  .ed-group { display: flex; align-items: center; gap: 2px; }
+  .ed-icon-btn {
+    width: 36px; height: 36px; border-radius: 50%;
+    display: grid; place-items: center; color: var(--ink);
+    transition: background .15s, transform .1s;
+  }
+  .ed-icon-btn:hover:not(:disabled) { background: rgba(255,255,255,0.08); }
+  .ed-icon-btn:active:not(:disabled) { transform: scale(0.9); }
+  .ed-icon-btn svg { width: 18px; height: 18px; stroke-width: 1.85; }
+  .ed-done-btn {
+    height: 30px; padding: 0 15px; border-radius: 999px;
+    background: var(--accent); color: var(--accent-ink);
+    font-size: 12.5px; font-weight: 700;
+    transition: transform .12s;
+  }
+  .ed-done-btn:active { transform: scale(0.94); }
+
+  /* Layer 2: Full-bleed Canvas */
+  .ed-canvas-wrap {
+    flex: 1; min-height: 0;
+    position: relative;
+    display: flex; align-items: center; justify-content: center;
+    padding: 12px 16px;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  #editorCanvas {
+    max-width: 100%; max-height: 100%;
+    display: block;
+    transition: transform .28s var(--ease);
+    filter: drop-shadow(0 16px 36px rgba(0,0,0,0.6));
+  }
+  .crop-overlay-hint {
+    position: absolute; inset: 22px 28px;
+    border: 1.5px solid rgba(255, 224, 80, 0.85);
+    pointer-events: none; opacity: 0; transition: opacity .2s;
+    display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr);
+  }
+  .crop-overlay-hint.show { opacity: 1; }
+  .crop-overlay-hint div { border: 0.5px solid rgba(255,255,255,0.28); }
+  .crop-badge {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    background: rgba(17,18,21,0.86); border: 1px solid var(--hair-strong);
+    color: var(--accent); font-size: 11px; padding: 4px 10px; border-radius: 999px;
+    pointer-events: none; opacity: 0; transition: opacity .2s;
+    white-space: nowrap;
+  }
+  .crop-badge.show { opacity: 1; }
+
+  .ed-canvas-actions {
+    position: absolute; right: 12px; bottom: 10px;
+    display: flex; align-items: center; gap: 6px; z-index: 15;
+    transition: opacity .2s;
+  }
+  .ed-canvas-actions.hidden-chrome { opacity: 0; pointer-events: none; }
+  .float-chip {
+    height: 30px; padding: 0 10px; border-radius: 999px;
+    background: rgba(18, 19, 23, 0.82); backdrop-filter: blur(10px);
+    border: 1px solid var(--hair-strong);
+    color: var(--ink); font-size: 11px; font-weight: 500;
+    display: inline-flex; align-items: center; gap: 5px;
+    transition: background .15s, border-color .15s;
+  }
+  .float-chip:hover { background: rgba(34, 36, 44, 0.92); }
+  .float-chip.pressing { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+  .inline-toast {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    background: rgba(20, 21, 26, 0.92); border: 1px solid var(--hair-strong);
+    color: var(--ink); font-size: 11.5px; padding: 5px 12px; border-radius: 999px;
+    pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 25;
+    white-space: nowrap;
+  }
+  .inline-toast.show { opacity: 1; }
+
+  /* Layer 4 + 5 + 6: Bottom Darkroom Controls */
+  .ed-bottom-stack {
+    flex-shrink: 0;
+    background: var(--panel);
+    border-top: 1px solid var(--hair);
+    transition: opacity .22s ease, transform .22s ease;
+  }
+  .ed-bottom-stack.hidden-chrome { opacity: 0; transform: translateY(18px); pointer-events: none; }
+
+  /* Layer 4A: Fine-Tune Bar */
+  .finetune-bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 14px 4px;
+    min-height: 40px;
+    transition: opacity .2s;
+  }
+  .finetune-bar.inactive { opacity: 0.35; pointer-events: none; }
+  .ft-label { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .ft-slider-wrap { flex: 1; display: flex; align-items: center; gap: 8px; }
+  .ft-slider {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 3px; border-radius: 999px;
+    background: rgba(255,255,255,0.16); outline: none; cursor: pointer;
+  }
+  .ft-slider::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 15px; height: 15px; border-radius: 50%;
+    background: var(--accent); border: 2px solid #141206;
+    box-shadow: 0 1px 6px rgba(0,0,0,0.6); cursor: pointer;
+  }
+  .ft-val {
+    font-family: var(--mono); font-size: 11px; color: var(--accent);
+    width: 36px; text-align: right;
+  }
+  .ft-info-pill {
+    height: 26px; padding: 0 9px; border-radius: 999px;
+    background: rgba(255,255,255,0.08); border: 1px solid var(--hair-strong);
+    color: var(--ink); font-size: 11px; font-weight: 500;
+    white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;
+    transition: all .15s;
+  }
+  .ft-info-pill:hover { border-color: rgba(255,224,80,0.6); color: var(--accent); }
+  .ft-info-pill.off { color: var(--muted); border-color: var(--hair); }
+
+  /* Layer 4B: Frame Thumbnail Strip */
+  .frame-strip {
+    display: flex; gap: 9px;
+    overflow-x: auto; padding: 8px 14px 10px;
+    scrollbar-width: none;
+  }
+  .frame-strip::-webkit-scrollbar { display: none; }
+  .f-card {
+    flex: 0 0 66px; display: flex; flex-direction: column; align-items: center; gap: 5px;
+    cursor: pointer; transition: transform .12s;
+  }
+  .f-card:active { transform: scale(0.95); }
+  .f-thumb-box {
+    width: 66px; height: 66px; border-radius: 10px;
+    background: #181a20; border: 1.5px solid var(--hair);
+    overflow: hidden; position: relative;
+    display: grid; place-items: center;
+    transition: border-color .16s, box-shadow .16s;
+  }
+  .f-card.active .f-thumb-box {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent), 0 6px 16px rgba(255, 224, 80, 0.18);
+  }
+  .f-thumb-box canvas { width: 100%; height: 100%; object-fit: contain; padding: 4px; }
+  .f-tag {
+    position: absolute; top: 3px; right: 3px;
+    font-size: 7.5px; font-weight: 700; letter-spacing: 0.02em;
+    padding: 1px 4px; border-radius: 4px;
+    background: rgba(9,9,11,0.82); color: var(--accent);
+    border: 0.5px solid rgba(255,224,80,0.45);
+  }
+  .f-name {
+    font-size: 10.5px; color: var(--muted);
+    max-width: 66px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .f-card.active .f-name { color: var(--accent); font-weight: 600; }
+
+  /* Non-frame placeholder deck */
+  .other-tab-deck {
+    height: 140px; padding: 16px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; gap: 6px; color: var(--muted);
+  }
+  .other-tab-deck strong { color: var(--ink); font-size: 13px; }
+  .other-tab-deck button {
+    margin-top: 4px; height: 28px; padding: 0 12px; border-radius: 999px;
+    background: var(--accent-dim); color: var(--accent);
+    border: 1px solid rgba(255,224,80,0.4); font-size: 11.5px; font-weight: 600;
+  }
+
+  /* Layer 5: Category Pills */
+  .cat-bar {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 14px 8px;
+    overflow-x: auto; scrollbar-width: none;
+    border-top: 1px solid rgba(255,255,255,0.04);
+  }
+  .cat-bar::-webkit-scrollbar { display: none; }
+  .cat-pill {
+    height: 26px; padding: 0 11px; border-radius: 999px;
+    font-size: 11.5px; color: var(--muted); white-space: nowrap;
+    background: rgba(255,255,255,0.04);
+    transition: all .15s;
+  }
+  .cat-pill.active {
+    background: var(--accent-dim); color: var(--accent);
+    font-weight: 600; border: 1px solid rgba(255,224,80,0.42);
+  }
+
+  /* Layer 6: 6-Tab Bottom Dock */
+  .ed-dock {
+    height: 58px; background: var(--dock);
+    border-top: 1px solid var(--hair);
+    display: grid; grid-template-columns: repeat(6, 1fr);
+    padding: 0 4px 4px;
+  }
+  .dock-tab {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; color: var(--muted); position: relative;
+    transition: color .15s;
+  }
+  .dock-tab svg { width: 18px; height: 18px; stroke-width: 1.8; }
+  .dock-tab span { font-size: 10px; }
+  .dock-tab.active { color: var(--accent); }
+  .dock-tab.active span { font-weight: 600; }
+  .edited-dot {
+    width: 4px; height: 4px; border-radius: 50%;
+    background: var(--accent); opacity: 0; transition: opacity .15s;
+  }
+  .edited-dot.on { opacity: 1; }
+
+  /* ====== Right Column: Curated 10-Frame Gallery & Dynamic EXIF Bar ====== */
+  .gallery-column { min-width: 0; }
+  .exif-banner {
+    background: var(--panel);
+    border: 1px solid var(--hair);
+    border-radius: 14px;
+    padding: 12px 15px;
+    margin-bottom: 18px;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap;
+  }
+  .exif-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .exif-dot {
+    width: 8px; height: 8px; border-radius: 50%; background: #4ade80;
+    box-shadow: 0 0 10px rgba(74, 222, 128, 0.55);
+  }
+  .exif-dot.fallback { background: var(--muted); box-shadow: none; }
+  .exif-readout { font-family: var(--mono); font-size: 11.5px; color: var(--ink); }
+  .exif-note { font-size: 11.5px; color: var(--muted); }
+
+  .section-head {
+    display: flex; align-items: flex-end; justify-content: space-between;
+    gap: 12px; margin-bottom: 16px; flex-wrap: wrap;
+  }
+  .section-head h2 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+  .section-head p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+
+  .gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+    gap: 18px;
+  }
+  .g-card {
+    background: var(--panel);
+    border: 1px solid var(--hair);
+    border-radius: 18px;
+    overflow: hidden;
+    display: flex; flex-direction: column;
+    cursor: pointer;
+    transition: transform .22s var(--ease), border-color .22s, box-shadow .22s;
+  }
+  .g-card:hover {
+    transform: translateY(-3px);
+    border-color: rgba(255,255,255,0.24);
+    box-shadow: 0 14px 36px rgba(0,0,0,0.45);
+  }
+  .g-card.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px rgba(255,224,80,0.5), 0 16px 40px rgba(255,224,80,0.1);
+  }
+  .g-stage {
+    aspect-ratio: 1 / 1.04;
+    background: radial-gradient(circle at 50% 40%, #17191f 0%, #0b0c0f 100%);
+    display: flex; align-items: center; justify-content: center;
+    padding: 18px; position: relative;
+  }
+  .g-stage canvas {
+    max-width: 100%; max-height: 100%;
+    filter: drop-shadow(0 12px 24px rgba(0,0,0,0.55));
+  }
+  .g-badge {
+    position: absolute; top: 10px; left: 10px;
+    font-size: 10px; font-weight: 600;
+    padding: 3px 8px; border-radius: 999px;
+    background: rgba(9,9,11,0.78); backdrop-filter: blur(8px);
+    border: 1px solid var(--hair-strong); color: var(--ink);
+  }
+  .g-badge.accent { color: var(--accent); border-color: rgba(255,224,80,0.45); }
+  .g-meta {
+    padding: 12px 14px 14px;
+    border-top: 1px solid var(--hair);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .g-meta-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .g-title { font-size: 13.5px; font-weight: 700; color: var(--ink); }
+  .g-cat {
+    font-size: 10.5px; color: var(--muted);
+    background: rgba(255,255,255,0.06); padding: 2px 7px; border-radius: 999px;
+  }
+  .g-desc { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+
+  /* ====== Paper Texture Showcase ====== */
+  .assets-panel {
+    margin-top: 28px;
+    background: var(--panel);
+    border: 1px solid var(--hair);
+    border-radius: 18px;
+    padding: 18px;
+  }
+  .assets-grid {
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 12px;
+  }
+  .asset-tile {
+    background: #0b0c0f;
+    border: 1px solid var(--hair);
+    border-radius: 12px;
+    padding: 10px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .asset-preview {
+    aspect-ratio: 1; border-radius: 8px;
+    background-image:
+      linear-gradient(45deg, #1a1c22 25%, transparent 25%),
+      linear-gradient(-45deg, #1a1c22 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #1a1c22 75%),
+      linear-gradient(-45deg, transparent 75%, #1a1c22 75%);
+    background-size: 14px 14px;
+    background-position: 0 0, 0 7px, 7px -7px, -7px 0;
+    background-color: #111318;
+    display: grid; place-items: center; overflow: hidden;
+  }
+  .asset-preview img { width: 90%; height: 90%; object-fit: contain; }
+  .asset-name { font-size: 11.5px; font-weight: 600; color: var(--ink); }
+  .asset-spec { font-size: 10.5px; color: var(--muted); font-family: var(--mono); }
+</style>
+</head>
+<body>
+
+<header class="studio-header">
+  <div class="brand-block">
+    <div class="brand-dot">糖</div>
+    <div>
+      <div class="brand-title">DcimRaw（糖水片）· 单图编辑器相框设计稿 v2</div>
+      <div class="brand-sub">去拟物 · 专注摄影质感、极简画廊、胶片拍立得与艺术纸艺 · 动态 EXIF 实时解析</div>
+    </div>
+  </div>
+
+  <div class="toolbar-controls">
+    <div class="seg-group" id="viewModeSeg" title="视图模式">
+      <button class="seg-btn active" data-mode="split">双栏联动</button>
+      <button class="seg-btn" data-mode="phone">仅手机交互</button>
+      <button class="seg-btn" data-mode="gallery">仅 10 款画廊</button>
+    </div>
+
+    <div class="seg-group" id="aspectSeg" title="测试不同照片比例适配">
+      <button class="seg-btn active" data-photo="portrait">4:5 竖图</button>
+      <button class="seg-btn" data-photo="landscape">3:2 横图</button>
+      <button class="seg-btn" data-photo="square">1:1 方图</button>
+    </div>
+
+    <div class="seg-group" id="exifPresetSeg" title="切换模拟 EXIF 数据（上传真机照片时自动切换为真实 EXIF）">
+      <button class="seg-btn active" data-exif="canon">模拟 Canon</button>
+      <button class="seg-btn" data-exif="leica">模拟 Leica</button>
+      <button class="seg-btn" data-exif="hasselblad">模拟 Hasselblad</button>
+      <button class="seg-btn" data-exif="empty">无 EXIF</button>
+    </div>
+
+    <label class="upload-btn" title="支持读取您本地 JPEG 照片的真实 EXIF 拍摄参数">
+      <span>上传照片（自动读 EXIF）</span>
+      <input type="file" id="fileInput" accept="image/*" hidden />
+    </label>
+  </div>
+</header>
+
+<main class="workspace" id="workspace">
+  <!-- ====== Left: Interactive Phone Editor Prototype ====== -->
+  <section class="phone-column">
+    <div class="phone-caption">
+      <h2>PhotoEditorScreen · 暗房工作台原型</h2>
+      <span>点击画布可净览 · 长按可对比原图</span>
+    </div>
+
+    <div class="phone-shell" id="phoneShell">
+      <!-- Layer 1: Top Toolbar -->
+      <div class="ed-topbar" id="edTopbar">
+        <button class="ed-icon-btn" id="btnCancel" title="取消编辑">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+
+        <div class="ed-group">
+          <button class="ed-icon-btn" id="btnUndo" title="撤回" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+          </button>
+          <button class="ed-icon-btn" id="btnRedo" title="重做" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></svg>
+          </button>
+        </div>
+
+        <div class="ed-group" style="gap:6px;">
+          <button class="ed-icon-btn" id="btnReset" title="复位相框">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
+          <button class="ed-done-btn" id="btnDone">完成</button>
+        </div>
+      </div>
+
+      <!-- Layer 2: Live Framed Canvas -->
+      <div class="ed-canvas-wrap" id="canvasWrap">
+        <canvas id="editorCanvas"></canvas>
+        <div class="crop-overlay-hint" id="cropOverlay">
+          <div></div><div></div><div></div>
+          <div></div><div></div><div></div>
+          <div></div><div></div><div></div>
+        </div>
+        <div class="crop-badge" id="cropBadge">构图裁切中 · 临时隐藏相框</div>
+        <div class="inline-toast" id="inlineToast"></div>
+
+        <div class="ed-canvas-actions" id="canvasActions">
+          <button class="float-chip" id="btnCompare" title="按住对比原图">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
+            <span>对比原图</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Layer 4 + 5 + 6: Controls -->
+      <div class="ed-bottom-stack" id="edBottomStack">
+        <div id="frameDeck">
+          <!-- Fine-tune strip -->
+          <div class="finetune-bar" id="finetuneBar">
+            <span class="ft-label">边框宽度</span>
+            <div class="ft-slider-wrap">
+              <input type="range" class="ft-slider" id="widthSlider" min="60" max="160" step="2" value="100" />
+              <span class="ft-val" id="widthVal">100%</span>
+            </div>
+            <button class="ft-info-pill" id="btnCaptionMode">完整参数</button>
+          </div>
+
+          <!-- Horizontal Frame Cards -->
+          <div class="frame-strip" id="frameStrip"></div>
+
+          <!-- Layer 5: Category Pills -->
+          <div class="cat-bar" id="catBar"></div>
+        </div>
+
+        <div class="other-tab-deck" id="otherTabDeck" style="display:none;">
+          <strong id="otherTabTitle">构图裁切</strong>
+          <span id="otherTabDesc">进入「构图」Tab 时自动临时隐藏相框，切回后按新裁切比例无缝重绘。</span>
+          <button id="btnBackToFrame">返回「相框」面板</button>
+        </div>
+
+        <!-- Layer 6: 6-Tab Root Dock -->
+        <nav class="ed-dock" id="edDock">
+          <button class="dock-tab" data-tab="filter">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="12" cy="8.5" r="4.5"/><circle cx="8.5" cy="14.5" r="4.5"/><circle cx="15.5" cy="14.5" r="4.5"/></svg>
+            <span>滤镜</span>
+            <i class="edited-dot"></i>
+          </button>
+          <button class="dock-tab" data-tab="tone">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <span>调色</span>
+            <i class="edited-dot on"></i>
+          </button>
+          <button class="dock-tab" data-tab="crop">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>
+            <span>构图</span>
+            <i class="edited-dot"></i>
+          </button>
+          <button class="dock-tab" data-tab="effect">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+            <span>效果</span>
+            <i class="edited-dot"></i>
+          </button>
+          <button class="dock-tab" data-tab="portrait">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M3 7V5a2 2 0 0 1 2-2h2m10 0h2a2 2 0 0 1 2 2v2m0 10v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/></svg>
+            <span>人像</span>
+            <i class="edited-dot"></i>
+          </button>
+          <button class="dock-tab active" data-tab="frame">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+            <span>相框</span>
+            <i class="edited-dot on" id="frameEditedDot"></i>
+          </button>
+        </nav>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== Right: 10-Frame Gallery Wall & Dynamic EXIF Readout ====== -->
+  <section class="gallery-column">
+    <div class="exif-banner">
+      <div class="exif-status">
+        <span class="exif-dot" id="exifDot"></span>
+        <div>
+          <div class="exif-readout" id="exifReadout">动态 EXIF 数据源：模拟 Canon EOS R5 · 50mm f/1.4 1/640s ISO 100</div>
+          <div class="exif-note" id="exifNote">Android 端由 ExifReader 实时读取每张 CR3/JPEG 照片自身的拍摄参数；本页上传本地 JPEG 原图也可直接解析真实 EXIF。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <div>
+        <h2>首批 10 款单图相框全景预览（去拟物现代摄影版）</h2>
+        <p>已移除老式 3D 实物画框，全部聚焦专业摄影水印、极简美术馆留白、胶片拍立得与温润艺术纸艺。</p>
+      </div>
+      <div class="seg-group" id="galleryCatSeg"></div>
+    </div>
+
+    <div class="gallery-grid" id="galleryGrid"></div>
+
+    <div class="assets-panel">
+      <div class="section-head" style="margin-bottom:0;">
+        <div>
+          <h2 style="font-size:14.5px;">AI 生图保留的纸艺底纹与透明角饰资产（总计仅 ~410 KB）</h2>
+          <p>仅用于「经典拍立得」「金箔宣纸」「复古手账」的微纤维纸感与淡雅手绘角饰，零拉伸变形、极低包体增量。</p>
+        </div>
+      </div>
+      <div class="assets-grid">
+        <div class="asset-tile">
+          <div class="asset-preview"><img src="assets/tex-washi-gold.jpg" alt="金箔宣纸纹理" /></div>
+          <div class="asset-name">手工金箔宣纸</div>
+          <div class="asset-spec">Washi Paper · 63 KB</div>
+        </div>
+        <div class="asset-tile">
+          <div class="asset-preview"><img src="assets/tex-vintage-cotton.jpg" alt="手工棉纸底纹" /></div>
+          <div class="asset-name">冷压无酸棉纸</div>
+          <div class="asset-spec">Cotton Paper · 26 KB</div>
+        </div>
+        <div class="asset-tile">
+          <div class="asset-preview"><img src="assets/sticker-vintage-tl.png" alt="手账植物角饰" /></div>
+          <div class="asset-name">水彩尤加利角饰</div>
+          <div class="asset-spec">Alpha Sticker · 160 KB</div>
+        </div>
+        <div class="asset-tile">
+          <div class="asset-preview"><img src="assets/sticker-vintage-br.png" alt="手账邮戳角饰" /></div>
+          <div class="asset-name">复古干花与邮戳</div>
+          <div class="asset-spec">Alpha Sticker · 163 KB</div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  /* ====== 1. Catalog & Dynamic EXIF Engine ====== */
+  const CATEGORIES = [
+    { id: 'all', label: '全部' },
+    { id: 'exif', label: '摄影水印' },
+    { id: 'gallery', label: '极简画廊' },
+    { id: 'film', label: '胶片拍立得' },
+    { id: 'paper', label: '艺术纸艺' },
+  ];
+
+  const FRAMES = [
+    {
+      id: 'exif-gallery-white',
+      name: '徕卡白签',
+      category: 'exif',
+      catLabel: '摄影水印',
+      engine: '动态 EXIF · 矢量精排',
+      highlight: true,
+      captionModes: ['full', 'minimal', 'hidden'],
+      desc: '纯白画廊底 + 底部双栏参数签名；自动读取照片机型、镜头与焦段/光圈/快门/ISO，根据品牌自动匹配红/橙/黑圆点缀。',
+    },
+    {
+      id: 'exif-darkroom-black',
+      name: '哈苏暗房',
+      category: 'exif',
+      catLabel: '摄影水印',
+      engine: '动态 EXIF · 矢量精排',
+      highlight: true,
+      captionModes: ['full', 'minimal', 'hidden'],
+      desc: '深邃暗房炭黑底 + 极细银灰内框线 + 暖香槟金居中机型与等宽拍摄参数，夜拍、扫街与黑白人像首选。',
+    },
+    {
+      id: 'exif-frosted-blur',
+      name: '柔焦光晕',
+      category: 'exif',
+      catLabel: '摄影水印',
+      engine: '动态 EXIF · 实时模糊',
+      highlight: true,
+      captionModes: ['full', 'minimal', 'hidden'],
+      desc: '取照片自身高半径柔焦模糊铺满氛围底，主体照片带微圆角与悬空立体阴影居中，底部半透明纯白动态参数。',
+    },
+    {
+      id: 'gallery-wide-mat',
+      name: '美术馆宽白',
+      category: 'gallery',
+      catLabel: '极简画廊',
+      engine: '极简留白 · 压痕卡纸',
+      highlight: false,
+      captionModes: ['minimal', 'hidden'],
+      desc: '克制优雅的宽幅无酸纯白画廊留白，隐约凹陷卡纸边线与右下角极淡小号参数落款，最百搭耐看的展陈质感。',
+    },
+    {
+      id: 'editorial-masthead',
+      name: '独立画报',
+      category: 'gallery',
+      catLabel: '极简画廊',
+      engine: '杂志排版 · 动态日期',
+      highlight: false,
+      captionModes: ['full', 'minimal', 'hidden'],
+      desc: '暖米纸底独立摄影刊物排版：顶部极细刊号与日期分割线，底部衬线机身信息与等宽焦段参数，干净克制。',
+    },
+    {
+      id: 'cinema-letterbox',
+      name: '电影宽银幕',
+      category: 'gallery',
+      catLabel: '极简画廊',
+      engine: '黑边影院 · 动态参数',
+      highlight: false,
+      captionModes: ['full', 'minimal', 'hidden'],
+      desc: '纯粹深黑上下电影遮幅黑边，照片零裁切呈现，底部居中暖白细字电影字幕风拍摄信息，氛围感瞬间拉满。',
+    },
+    {
+      id: 'polaroid-classic',
+      name: '经典拍立得',
+      category: 'film',
+      catLabel: '胶片拍立得',
+      engine: '微纤维纸纹 + 精排',
+      highlight: false,
+      captionModes: ['minimal', 'hidden'],
+      desc: '经典上左右窄、底部宽相纸比例，叠加微妙冷压棉纸纤维与内陷卡槽阴影，底部衬线日期与动态焦段光圈落款。',
+    },
+    {
+      id: 'film-cinema-35mm',
+      name: '35mm 胶片',
+      category: 'film',
+      catLabel: '胶片拍立得',
+      engine: '自适应齿孔 + 琥珀边印',
+      highlight: false,
+      captionModes: ['minimal', 'hidden'],
+      desc: '暗黑胶片底片 + 随横竖构图自动切换排布的圆角齿孔，边缘排布带微光晕的琥珀橙胶片编号与动态拍摄日期/ISO。',
+    },
+    {
+      id: 'washi-gold-leaf',
+      name: '金箔宣纸',
+      category: 'paper',
+      catLabel: '艺术纸艺',
+      engine: 'AI 宣纸肌理 + 朱砂印',
+      highlight: true,
+      captionModes: ['minimal', 'hidden'],
+      desc: 'AI 生成温润手工桑皮宣纸与细碎洒金箔肌理，配烫金细双线框、柔影浮雕与朱砂方印，适配国风、风光与胶片。',
+    },
+    {
+      id: 'vintage-stamp-atelier',
+      name: '复古手账',
+      category: 'paper',
+      catLabel: '艺术纸艺',
+      engine: 'AI 棉纸 + 水彩角饰',
+      highlight: true,
+      captionModes: ['minimal', 'hidden'],
+      desc: 'AI 生成温润冷压手工棉纸底纹 + 独立透明水彩尤加利与档案邮戳角饰，任意横竖比例角花零拉伸变形。',
+    },
+  ];
+
+  const EXIF_PRESETS = {
+    canon: {
+      sourceLabel: '模拟 Canon EOS R5',
+      isReal: false,
+      brand: 'Canon',
+      camera: 'CANON EOS R5',
+      lens: 'RF 50mm F1.2L USM',
+      focal: '50mm',
+      aperture: 'f/1.4',
+      shutter: '1/640s',
+      iso: 'ISO 100',
+      date: '2026.12.08 · 15:42',
+      shortDate: 'Dec 08, 2026',
+      filmDate: '26 12 08',
+      accentDot: '#D62828',
+    },
+    leica: {
+      sourceLabel: '模拟 Leica M11',
+      isReal: false,
+      brand: 'Leica',
+      camera: 'LEICA M11',
+      lens: 'SUMMILUX-M 35mm f/1.4 ASPH.',
+      focal: '35mm',
+      aperture: 'f/2.0',
+      shutter: '1/1000s',
+      iso: 'ISO 64',
+      date: '2026.12.08 · 16:18',
+      shortDate: 'Dec 08, 2026',
+      filmDate: '26 12 08',
+      accentDot: '#D9262A',
+    },
+    hasselblad: {
+      sourceLabel: '模拟 Hasselblad X2D',
+      isReal: false,
+      brand: 'Hasselblad',
+      camera: 'HASSELBLAD X2D 100C',
+      lens: 'XCD 2.5/55V',
+      focal: '55mm',
+      aperture: 'f/2.5',
+      shutter: '1/320s',
+      iso: 'ISO 64',
+      date: '2026.12.08 · 14:55',
+      shortDate: 'Dec 08, 2026',
+      filmDate: '26 12 08',
+      accentDot: '#E07A2F',
+    },
+    empty: {
+      sourceLabel: '无 EXIF（降级演示）',
+      isReal: false,
+      brand: '',
+      camera: '',
+      lens: '',
+      focal: '',
+      aperture: '',
+      shutter: '',
+      iso: '',
+      date: '2026.12.08',
+      shortDate: 'Dec 08, 2026',
+      filmDate: '26 12 08',
+      accentDot: '#9A9EA8',
+    },
+  };
+
+  /* ====== 2. Real Binary JPEG EXIF Parser (for uploaded user photos!) ====== */
+  function detectBrandDot(cameraStr) {
+    const s = (cameraStr || '').toUpperCase();
+    if (s.includes('LEICA') || s.includes('CANON') || s.includes('FUJI') || s.includes('RICOH')) return '#D62828';
+    if (s.includes('SONY') || s.includes('HASSELBLAD')) return '#E07A2F';
+    if (s.includes('NIKON')) return '#E5B822';
+    return '#1E2026';
+  }
+
+  function formatExifDate(raw) {
+    // "2025:10:03 16:45:12"
+    const m = /^(\d{4}):(\d{2}):(\d{2})\s+(\d{2}):(\d{2})/.exec(raw || '');
+    if (!m) return { date: '', shortDate: '', filmDate: '' };
+    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const monName = months[Math.max(0, Math.min(11, parseInt(m[2], 10) - 1))];
+    return {
+      date: `${m[1]}.${m[2]}.${m[3]} · ${m[4]}:${m[5]}`,
+      shortDate: `${monName} ${m[3]}, ${m[1]}`,
+      filmDate: `${m[1].slice(2)} ${m[2]} ${m[3]}`,
+    };
+  }
+
+  function parseJpegExif(arrayBuffer) {
+    try {
+      const view = new DataView(arrayBuffer);
+      if (view.byteLength < 12 || view.getUint16(0, false) !== 0xFFD8) return null;
+      let offset = 2;
+      while (offset + 4 < view.byteLength) {
+        const marker = view.getUint16(offset, false);
+        offset += 2;
+        if (marker === 0xFFE1) {
+          const segLen = view.getUint16(offset, false);
+          if (view.getUint32(offset + 2, false) === 0x45786966 && view.getUint16(offset + 6, false) === 0x0000) {
+            const tiffStart = offset + 8;
+            const little = view.getUint16(tiffStart, false) === 0x4949;
+            const u16 = p => view.getUint16(p, little);
+            const u32 = p => view.getUint32(p, little);
+            const readString = (p, count) => {
+              let out = '';
+              for (let i = 0; i < count && p + i < view.byteLength; i++) {
+                const c = view.getUint8(p + i);
+                if (c === 0) break;
+                out += String.fromCharCode(c);
+              }
+              return out.trim();
+            };
+            const readRational = p => {
+              const num = u32(p), den = u32(p + 4);
+              return den ? num / den : 0;
+            };
+            const readIfd = (ifdPos, map) => {
+              if (ifdPos <= 0 || ifdPos + 2 > view.byteLength) return;
+              const entries = u16(ifdPos);
+              for (let i = 0; i < entries; i++) {
+                const e = ifdPos + 2 + i * 12;
+                if (e + 12 > view.byteLength) break;
+                const tag = u16(e);
+                const type = u16(e + 2);
+                const count = u32(e + 4);
+                const valOff = e + 8;
+                if (type === 2) { // ASCII
+                  const strPos = count <= 4 ? valOff : tiffStart + u32(valOff);
+                  map[tag] = readString(strPos, count);
+                } else if (type === 3) { // SHORT
+                  map[tag] = u16(valOff);
+                } else if (type === 4) { // LONG
+                  map[tag] = u32(valOff);
+                } else if (type === 5) { // RATIONAL
+                  const rPos = tiffStart + u32(valOff);
+                  if (rPos + 8 <= view.byteLength) map[tag] = readRational(rPos);
+                }
+              }
+            };
+            const ifd0 = {};
+            readIfd(tiffStart + u32(tiffStart + 4), ifd0);
+            const exifIfd = {};
+            if (ifd0[0x8769]) readIfd(tiffStart + ifd0[0x8769], exifIfd);
+
+            const make = (ifd0[0x010F] || '').trim();
+            const model = (ifd0[0x0110] || '').trim();
+            let camera = model;
+            if (make && !model.toUpperCase().startsWith(make.toUpperCase())) {
+              camera = `${make} ${model}`.trim();
+            }
+            const lens = (exifIfd[0xA434] || '').trim();
+            const fl35 = exifIfd[0xA405];
+            const fl = exifIfd[0x920A];
+            const focalVal = fl35 || fl;
+            const focal = focalVal ? `${Math.round(focalVal)}mm` : '';
+            const fn = exifIfd[0x829D];
+            const aperture = fn ? `f/${Number(fn.toFixed(1))}` : '';
+            const exp = exifIfd[0x829A];
+            let shutter = '';
+            if (exp && exp > 0) {
+              shutter = exp >= 1 ? `${Number(exp.toFixed(1))}s` : `1/${Math.round(1 / exp)}s`;
+            }
+            const isoVal = exifIfd[0x8827];
+            const iso = isoVal ? `ISO ${isoVal}` : '';
+            const dt = formatExifDate(exifIfd[0x9003] || ifd0[0x0132] || '');
+
+            if (!camera && !focal && !aperture && !shutter && !iso && !dt.date) return null;
+            return {
+              sourceLabel: `真实照片 EXIF（已自动读取）`,
+              isReal: true,
+              brand: make,
+              camera: camera.toUpperCase(),
+              lens,
+              focal,
+              aperture,
+              shutter,
+              iso,
+              date: dt.date || new Date().toISOString().slice(0, 10).replace(/-/g, '.'),
+              shortDate: dt.shortDate || 'Archive',
+              filmDate: dt.filmDate || '26 12 09',
+              accentDot: detectBrandDot(camera),
+            };
+          }
+          offset += segLen;
+        } else if ((marker & 0xFF00) !== 0xFF00 || marker === 0xFFDA) {
+          break;
+        } else {
+          offset += view.getUint16(offset, false);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /* ====== 3. Image Asset Loader ====== */
+  const ASSET_URLS = {
+    portrait: 'assets/sample-portrait.jpg',
+    landscape: 'assets/sample-landscape.jpg',
+    square: 'assets/sample-square.jpg',
+    washi: 'assets/tex-washi-gold.jpg',
+    cotton: 'assets/tex-vintage-cotton.jpg',
+    stickerTL: 'assets/sticker-vintage-tl.png',
+    stickerBR: 'assets/sticker-vintage-br.png',
+  };
+
+  const images = {};
+  function loadAllImages() {
+    return Promise.all(
+      Object.entries(ASSET_URLS).map(([key, src]) => new Promise(resolve => {
+        const img = new Image();
+        img.onload = () => { images[key] = img; resolve(); };
+        img.onerror = () => { console.warn('Failed to load', src); resolve(); };
+        img.src = src;
+      }))
+    );
+  }
+
+  /* ====== 4. Shared WYSIWYG Frame Renderer ====== */
+  function drawRoundedPath(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function drawTileOrCover(ctx, img, x, y, w, h, alpha = 1) {
+    if (!img || !img.naturalWidth) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    const dw = img.naturalWidth * scale;
+    const dh = img.naturalHeight * scale;
+    ctx.drawImage(img, x + (w - dw) * 0.5, y + (h - dh) * 0.5, dw, dh);
+    ctx.restore();
+  }
+
+  function drawInnerBevelShadow(ctx, x, y, w, h, depth) {
+    ctx.save();
+    let g = ctx.createLinearGradient(x, y, x, y + depth);
+    g.addColorStop(0, 'rgba(0,0,0,0.22)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(x, y, w, depth);
+    g = ctx.createLinearGradient(x, y, x + depth, y);
+    g.addColorStop(0, 'rgba(0,0,0,0.16)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(x, y, depth, h);
+    ctx.restore();
+  }
+
+  function getFrameInsets(frameId, pw, ph, widthScale, captionMode) {
+    const s = Math.min(pw, ph);
+    const k = widthScale;
+    const showCaption = captionMode !== 'hidden';
+    switch (frameId) {
+      case 'exif-gallery-white': {
+        const side = s * 0.055 * k;
+        const bottom = showCaption ? Math.max(s * 0.165 * Math.pow(k, 0.72), s * 0.125) : side;
+        return { l: side, t: side, r: side, b: bottom };
+      }
+      case 'exif-darkroom-black': {
+        const side = s * 0.064 * k;
+        const bottom = showCaption ? Math.max(s * 0.175 * Math.pow(k, 0.72), s * 0.13) : side;
+        return { l: side, t: side, r: side, b: bottom };
+      }
+      case 'exif-frosted-blur': {
+        const side = s * 0.095 * k;
+        const bottom = showCaption ? Math.max(s * 0.195 * Math.pow(k, 0.75), s * 0.145) : side;
+        return { l: side, t: side, r: side, b: bottom };
+      }
+      case 'gallery-wide-mat': {
+        const side = s * 0.128 * k;
+        const bottom = s * (showCaption ? 0.155 : 0.128) * k;
+        return { l: side, t: side, r: side, b: bottom };
+      }
+      case 'editorial-masthead': {
+        const side = s * 0.068 * k;
+        const top = showCaption ? Math.max(s * 0.115 * Math.pow(k, 0.7), s * 0.092) : side;
+        const bottom = showCaption ? Math.max(s * 0.132 * Math.pow(k, 0.7), s * 0.105) : side;
+        return { l: side, t: top, r: side, b: bottom };
+      }
+      case 'cinema-letterbox': {
+        const side = s * 0.012 * k;
+        const bar = s * 0.135 * Math.pow(k, 0.78);
+        return { l: side, t: bar, r: side, b: bar };
+      }
+      case 'polaroid-classic': {
+        const side = s * 0.058 * k;
+        const bottom = s * (showCaption ? 0.235 : 0.20) * Math.pow(k, 0.75);
+        return { l: side, t: side, r: side, b: bottom };
+      }
+      case 'film-cinema-35mm': {
+        const isLandscape = pw >= ph * 1.08;
+        const track = s * 0.125 * Math.pow(k, 0.8);
+        const edge = s * 0.042 * k;
+        return isLandscape
+          ? { l: edge, r: edge, t: track, b: track, horizontalTrack: true }
+          : { l: track, r: track, t: edge, b: showCaption ? s * 0.088 * Math.pow(k, 0.7) : edge, horizontalTrack: false };
+      }
+      case 'washi-gold-leaf': {
+        const side = s * 0.088 * k;
+        const bottom = showCaption ? Math.max(s * 0.155 * Math.pow(k, 0.75), s * 0.12) : side;
+        return { l: side, t: side, r: side, b: bottom };
+      }
+      case 'vintage-stamp-atelier': {
+        const side = s * 0.115 * k;
+        const bottom = showCaption ? Math.max(s * 0.175 * Math.pow(k, 0.75), s * 0.135) : side;
+        return { l: side, t: side, r: side, b: bottom };
+      }
+      default:
+        return { l: 0, t: 0, r: 0, b: 0 };
+    }
+  }
+
+  function renderFramedPhoto(canvas, photoImg, opts) {
+    const { frameId, widthScale = 1.0, captionMode = 'full', exif = EXIF_PRESETS.canon, maxW = 640, maxH = 640 } = opts;
+    if (!photoImg || !photoImg.naturalWidth) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const ratio = photoImg.naturalWidth / photoImg.naturalHeight;
+
+    const basePhotoW = ratio >= 1 ? 1000 * ratio : 1000;
+    const basePhotoH = ratio >= 1 ? 1000 : 1000 / ratio;
+    const ins = frameId ? getFrameInsets(frameId, basePhotoW, basePhotoH, widthScale, captionMode) : { l:0, t:0, r:0, b:0 };
+    const totalBaseW = basePhotoW + ins.l + ins.r;
+    const totalBaseH = basePhotoH + ins.t + ins.b;
+
+    const fitScale = Math.min(maxW / totalBaseW, maxH / totalBaseH);
+    const cssW = Math.max(24, Math.round(totalBaseW * fitScale));
+    const cssH = Math.max(24, Math.round(totalBaseH * fitScale));
+
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    canvas.style.width = cssW + 'px';
+    canvas.style.height = cssH + 'px';
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const W = cssW, H = cssH;
+    const px = ins.l * fitScale;
+    const py = ins.t * fitScale;
+    const pw = basePhotoW * fitScale;
+    const ph = basePhotoH * fitScale;
+    const shortEdge = Math.min(pw, ph);
+    const hasExif = Boolean(exif && (exif.camera || exif.focal || exif.aperture || exif.shutter || exif.iso));
+    const exifLine = [exif.focal, exif.aperture, exif.shutter, exif.iso].filter(Boolean).join('  ');
+
+    if (!frameId) {
+      ctx.drawImage(photoImg, 0, 0, W, H);
+      return;
+    }
+
+    switch (frameId) {
+      case 'exif-gallery-white': {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, W, H);
+        ctx.drawImage(photoImg, px, py, pw, ph);
+        ctx.strokeStyle = 'rgba(0,0,0,0.065)';
+        ctx.lineWidth = Math.max(0.7, shortEdge * 0.002);
+        ctx.strokeRect(px + 0.35, py + 0.35, pw - 0.7, ph - 0.7);
+
+        if (captionMode !== 'hidden') {
+          const bandY = py + ph;
+          const bandH = H - bandY;
+          const cy = bandY + bandH * 0.5;
+          const padX = px;
+          const mainSize = Math.max(7.2, Math.min(bandH * 0.27, shortEdge * 0.044));
+          const subSize = Math.max(5.8, mainSize * 0.72);
+
+          if (captionMode === 'full' && hasExif) {
+            const dotR = mainSize * 0.26;
+            ctx.fillStyle = exif.accentDot || '#D62828';
+            ctx.beginPath();
+            ctx.arc(padX + dotR, cy - subSize * 0.56, dotR, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#141518';
+            ctx.font = `700 ${mainSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(exif.camera || 'PHOTOGRAPHY', padX + dotR * 2 + mainSize * 0.42, cy - subSize * 0.55);
+
+            if (exif.lens) {
+              ctx.fillStyle = '#7A7E87';
+              ctx.font = `500 ${subSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
+              ctx.fillText(exif.lens, padX + dotR * 2 + mainSize * 0.42, cy + subSize * 0.85);
+            }
+
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#1D1F24';
+            ctx.font = `600 ${mainSize * 0.88}px "SF Mono", Menlo, monospace`;
+            ctx.fillText(exifLine, W - padX, cy - subSize * 0.55);
+
+            ctx.fillStyle = '#8B8F99';
+            ctx.font = `400 ${subSize * 0.94}px -apple-system, sans-serif`;
+            ctx.fillText(exif.date || '', W - padX, cy + subSize * 0.85);
+
+            const rightW = Math.max(ctx.measureText(exif.date || '').width, ctx.measureText(exifLine).width);
+            const divX = W - padX - rightW - mainSize * 0.85;
+            if (divX > padX + pw * 0.40) {
+              ctx.strokeStyle = 'rgba(20,21,24,0.16)';
+              ctx.lineWidth = Math.max(0.75, shortEdge * 0.0022);
+              ctx.beginPath();
+              ctx.moveTo(divX, cy - mainSize * 0.95);
+              ctx.lineTo(divX, cy + mainSize * 0.95);
+              ctx.stroke();
+            }
+          } else {
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#18191D';
+            ctx.font = `600 ${mainSize * 0.92}px Georgia, "Songti SC", serif`;
+            const title = hasExif && exif.camera ? exif.camera : 'ARCHIVE PRINT';
+            ctx.fillText(title, W * 0.5, cy - subSize * 0.42);
+            ctx.fillStyle = '#8A8E96';
+            ctx.font = `400 ${subSize * 0.92}px "SF Mono", Menlo, monospace`;
+            ctx.fillText(exif.date || '2026.12.08', W * 0.5, cy + subSize * 0.85);
+          }
+        }
+        break;
+      }
+
+      case 'exif-darkroom-black': {
+        const bg = ctx.createLinearGradient(0, 0, 0, H);
+        bg.addColorStop(0, '#121317');
+        bg.addColorStop(1, '#0A0B0D');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+
+        const inset = Math.max(3, shortEdge * 0.022);
+        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+        ctx.lineWidth = Math.max(0.7, shortEdge * 0.002);
+        ctx.strokeRect(inset, inset, W - inset * 2, H - inset * 2);
+
+        ctx.drawImage(photoImg, px, py, pw, ph);
+        ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+        ctx.lineWidth = Math.max(0.8, shortEdge * 0.0025);
+        ctx.strokeRect(px - 0.5, py - 0.5, pw + 1, ph + 1);
+
+        if (captionMode !== 'hidden') {
+          const bandY = py + ph;
+          const bandH = H - bandY;
+          const cy = bandY + bandH * 0.52;
+          const mainSize = Math.max(7.0, Math.min(bandH * 0.24, shortEdge * 0.04));
+          const subSize = Math.max(5.6, mainSize * 0.76);
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#DFC48A';
+          ctx.font = `600 ${mainSize}px Georgia, serif`;
+          const headText = (hasExif && exif.camera ? exif.camera : 'DARKROOM EDITION').split('').join('\u200A');
+          ctx.fillText(headText, W * 0.5, cy - (captionMode === 'full' && hasExif ? subSize * 0.65 : 0));
+
+          if (captionMode === 'full' && hasExif) {
+            ctx.fillStyle = 'rgba(235,238,244,0.62)';
+            ctx.font = `400 ${subSize}px "SF Mono", Menlo, monospace`;
+            const line = [exifLine, exif.shortDate].filter(Boolean).join('  ·  ');
+            ctx.fillText(line, W * 0.5, cy + subSize * 0.85);
+          } else if (!hasExif) {
+            ctx.fillStyle = 'rgba(235,238,244,0.48)';
+            ctx.font = `400 ${subSize}px "SF Mono", Menlo, monospace`;
+            ctx.fillText(exif.date || '2026.12.08', W * 0.5, cy + subSize * 0.9);
+          }
+        }
+        break;
+      }
+
+      case 'exif-frosted-blur': {
+        ctx.save();
+        ctx.fillStyle = '#121318';
+        ctx.fillRect(0, 0, W, H);
+        const blurPx = Math.max(10, Math.round(shortEdge * 0.085));
+        ctx.filter = `blur(${blurPx}px) saturate(1.25) brightness(0.76)`;
+        const coverScale = Math.max(W / photoImg.naturalWidth, H / photoImg.naturalHeight) * 1.18;
+        const bw = photoImg.naturalWidth * coverScale;
+        const bh = photoImg.naturalHeight * coverScale;
+        ctx.drawImage(photoImg, (W - bw) * 0.5, (H - bh) * 0.5, bw, bh);
+        ctx.restore();
+
+        const scrim = ctx.createLinearGradient(0, 0, 0, H);
+        scrim.addColorStop(0, 'rgba(8,9,12,0.16)');
+        scrim.addColorStop(0.72, 'rgba(8,9,12,0.22)');
+        scrim.addColorStop(1, 'rgba(6,7,10,0.48)');
+        ctx.fillStyle = scrim;
+        ctx.fillRect(0, 0, W, H);
+
+        const r = shortEdge * 0.024;
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.52)';
+        ctx.shadowBlur = shortEdge * 0.085;
+        ctx.shadowOffsetY = shortEdge * 0.028;
+        drawRoundedPath(ctx, px, py, pw, ph, r);
+        ctx.fillStyle = '#000';
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        drawRoundedPath(ctx, px, py, pw, ph, r);
+        ctx.clip();
+        ctx.drawImage(photoImg, px, py, pw, ph);
+        ctx.restore();
+
+        ctx.save();
+        drawRoundedPath(ctx, px, py, pw, ph, r);
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = Math.max(0.75, shortEdge * 0.0022);
+        ctx.stroke();
+        ctx.restore();
+
+        if (captionMode !== 'hidden') {
+          const bandY = py + ph;
+          const bandH = H - bandY;
+          const cy = bandY + bandH * 0.54;
+          const mainSize = Math.max(7.0, Math.min(bandH * 0.23, shortEdge * 0.039));
+          const subSize = Math.max(5.6, mainSize * 0.78);
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = 'rgba(255,255,255,0.94)';
+          ctx.font = `600 ${mainSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
+          ctx.fillText(hasExif && exif.camera ? exif.camera : 'AMBIENT GALLERY', W * 0.5, cy - (captionMode === 'full' && hasExif ? subSize * 0.62 : 0));
+
+          if (captionMode === 'full' && hasExif) {
+            ctx.fillStyle = 'rgba(255,255,255,0.72)';
+            ctx.font = `400 ${subSize}px "SF Mono", Menlo, monospace`;
+            ctx.fillText(exifLine, W * 0.5, cy + subSize * 0.85);
+          } else if (!hasExif) {
+            ctx.fillStyle = 'rgba(255,255,255,0.65)';
+            ctx.font = `400 ${subSize}px "SF Mono", Menlo, monospace`;
+            ctx.fillText(exif.date || '2026.12.08', W * 0.5, cy + subSize * 0.85);
+          }
+        }
+        break;
+      }
+
+      case 'gallery-wide-mat': {
+        // Pure museum archival matte white with subtle debossed plate-mark
+        ctx.fillStyle = '#FAF9F6';
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle debossed plate-mark line around the artwork
+        const platePad = Math.max(4, shortEdge * 0.036);
+        ctx.strokeStyle = 'rgba(40, 36, 30, 0.075)';
+        ctx.lineWidth = Math.max(0.7, shortEdge * 0.002);
+        ctx.strokeRect(px - platePad, py - platePad, pw + platePad * 2, ph + platePad * 2);
+
+        // Crisp recessed window bevel + photo
+        ctx.drawImage(photoImg, px, py, pw, ph);
+        drawInnerBevelShadow(ctx, px, py, pw, ph, Math.max(1.5, shortEdge * 0.012));
+        ctx.strokeStyle = 'rgba(20, 20, 20, 0.09)';
+        ctx.lineWidth = Math.max(0.65, shortEdge * 0.0018);
+        ctx.strokeRect(px - 0.35, py - 0.35, pw + 0.7, ph + 0.7);
+
+        if (captionMode !== 'hidden') {
+          const fs = Math.max(5.8, shortEdge * 0.024);
+          const ty = py + ph + platePad + (H - py - ph - platePad) * 0.45;
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#7E7A72';
+          ctx.font = `400 ${fs}px "SF Mono", Menlo, monospace`;
+          ctx.textAlign = 'left';
+          const leftLabel = hasExif && exif.camera ? exif.camera : 'FINE ART PRINT';
+          ctx.fillText(leftLabel, px, ty);
+          ctx.textAlign = 'right';
+          const rightLabel = hasExif && exifLine ? `${exif.focal || ''} ${exif.aperture || ''}`.trim() : (exif.date || '2026');
+          ctx.fillText(rightLabel, px + pw, ty);
+        }
+        break;
+      }
+
+      case 'editorial-masthead': {
+        // Warm Kinfolk / independent photography zine spread
+        ctx.fillStyle = '#F5F1E9';
+        ctx.fillRect(0, 0, W, H);
+        drawTileOrCover(ctx, images.cotton, 0, 0, W, H, 0.18);
+
+        const padX = px;
+        if (captionMode !== 'hidden') {
+          const topH = py;
+          const cyTop = topH * 0.54;
+          const fsTop = Math.max(6.2, Math.min(topH * 0.28, shortEdge * 0.032));
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#24221F';
+          ctx.font = `700 ${fsTop}px Georgia, "Songti SC", serif`;
+          ctx.textAlign = 'left';
+          ctx.fillText('ISSUE  ·  ARCHIVE', padX, cyTop);
+
+          ctx.fillStyle = '#787166';
+          ctx.font = `500 ${fsTop * 0.82}px "SF Mono", Menlo, monospace`;
+          ctx.textAlign = 'right';
+          ctx.fillText((exif.shortDate || 'DEC 2026').toUpperCase(), W - padX, cyTop);
+
+          // Crisp editorial rule under masthead
+          const ruleY = py - Math.max(4, shortEdge * 0.02);
+          ctx.strokeStyle = 'rgba(36, 34, 31, 0.24)';
+          ctx.lineWidth = Math.max(0.75, shortEdge * 0.0022);
+          ctx.beginPath();
+          ctx.moveTo(padX, ruleY);
+          ctx.lineTo(W - padX, ruleY);
+          ctx.stroke();
+        }
+
+        ctx.drawImage(photoImg, px, py, pw, ph);
+
+        if (captionMode !== 'hidden') {
+          const bandY = py + ph;
+          const bandH = H - bandY;
+          const ruleY = bandY + Math.max(4, shortEdge * 0.02);
+          ctx.strokeStyle = 'rgba(36, 34, 31, 0.18)';
+          ctx.lineWidth = Math.max(0.65, shortEdge * 0.0018);
+          ctx.beginPath();
+          ctx.moveTo(padX, ruleY);
+          ctx.lineTo(W - padX, ruleY);
+          ctx.stroke();
+
+          const cyBot = ruleY + (H - ruleY) * 0.48;
+          const fsMain = Math.max(6.4, Math.min(bandH * 0.26, shortEdge * 0.033));
+          const fsSub = Math.max(5.5, fsMain * 0.8);
+          ctx.textBaseline = 'middle';
+
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#2B2824';
+          ctx.font = `italic 500 ${fsMain}px Georgia, "Songti SC", serif`;
+          const leftText = hasExif && exif.camera ? `Shot on ${exif.camera}` : 'Quiet Light & Moments';
+          ctx.fillText(leftText, padX, cyBot);
+
+          if (captionMode === 'full' && hasExif && exifLine) {
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#6E685E';
+            ctx.font = `400 ${fsSub}px "SF Mono", Menlo, monospace`;
+            ctx.fillText(exifLine, W - padX, cyBot);
+          }
+        }
+        break;
+      }
+
+      case 'cinema-letterbox': {
+        ctx.fillStyle = '#070709';
+        ctx.fillRect(0, 0, W, H);
+        ctx.drawImage(photoImg, px, py, pw, ph);
+
+        // Ultra-subtle film frame hairline
+        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+        ctx.lineWidth = Math.max(0.6, shortEdge * 0.0018);
+        ctx.strokeRect(px, py, pw, ph);
+
+        if (captionMode !== 'hidden') {
+          const bandY = py + ph;
+          const bandH = H - bandY;
+          const cy = bandY + bandH * 0.52;
+          const fsMain = Math.max(6.4, Math.min(bandH * 0.27, shortEdge * 0.034));
+          const fsSub = Math.max(5.4, fsMain * 0.78);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          if (captionMode === 'full' && hasExif) {
+            ctx.fillStyle = 'rgba(246, 239, 224, 0.90)';
+            ctx.font = `500 ${fsMain}px Georgia, "Songti SC", serif`;
+            const title = exif.camera || 'CINEMA STILL';
+            ctx.fillText(title, W * 0.5, cy - fsSub * 0.58);
+
+            ctx.fillStyle = 'rgba(246, 239, 224, 0.50)';
+            ctx.font = `400 ${fsSub}px "SF Mono", Menlo, monospace`;
+            ctx.fillText(exifLine || exif.date, W * 0.5, cy + fsSub * 0.85);
+          } else {
+            ctx.fillStyle = 'rgba(246, 239, 224, 0.78)';
+            ctx.font = `400 ${fsMain * 0.92}px "SF Mono", Menlo, monospace`;
+            const line = hasExif && exif.focal ? `${exif.focal}  ·  ${exif.aperture || exif.date}` : (exif.date || '2026.12.08');
+            ctx.fillText(line, W * 0.5, cy);
+          }
+        }
+        break;
+      }
+
+      case 'polaroid-classic': {
+        const grad = ctx.createLinearGradient(0, 0, W, H);
+        grad.addColorStop(0, '#FAF7F0');
+        grad.addColorStop(1, '#F1ECE1');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+        drawTileOrCover(ctx, images.cotton, 0, 0, W, H, 0.32);
+
+        ctx.drawImage(photoImg, px, py, pw, ph);
+        drawInnerBevelShadow(ctx, px, py, pw, ph, Math.max(3, shortEdge * 0.022));
+        ctx.strokeStyle = 'rgba(40,34,26,0.12)';
+        ctx.lineWidth = Math.max(0.75, shortEdge * 0.0022);
+        ctx.strokeRect(px, py, pw, ph);
+
+        if (captionMode !== 'hidden') {
+          const bandY = py + ph;
+          const bandH = H - bandY;
+          const cy = bandY + bandH * 0.52;
+          const mainSize = Math.max(7.6, Math.min(bandH * 0.22, shortEdge * 0.044));
+          const subSize = Math.max(5.8, mainSize * 0.68);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#3A352E';
+          ctx.font = `italic 500 ${mainSize}px Georgia, "Songti SC", serif`;
+          ctx.fillText(exif.shortDate || 'Dec 08, 2026', W * 0.5, cy - subSize * 0.35);
+
+          ctx.fillStyle = '#8B8377';
+          ctx.font = `400 ${subSize}px "SF Mono", Menlo, monospace`;
+          const sub = hasExif ? [exif.focal, exif.aperture, exif.iso].filter(Boolean).join(' · ') : 'INSTANT FILM 600';
+          ctx.fillText(sub, W * 0.5, cy + subSize * 1.05);
+        }
+        break;
+      }
+
+      case 'film-cinema-35mm': {
+        ctx.fillStyle = '#0C0C0E';
+        ctx.fillRect(0, 0, W, H);
+
+        const r = shortEdge * 0.012;
+        ctx.save();
+        drawRoundedPath(ctx, px, py, pw, ph, r);
+        ctx.clip();
+        ctx.drawImage(photoImg, px, py, pw, ph);
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+        ctx.lineWidth = Math.max(0.6, shortEdge * 0.002);
+        drawRoundedPath(ctx, px, py, pw, ph, r);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(244,242,235,0.22)';
+        if (ins.horizontalTrack) {
+          const holeW = shortEdge * 0.056;
+          const holeH = shortEdge * 0.040;
+          const holeR = holeH * 0.22;
+          const topY = (py - holeH) * 0.54;
+          const botY = py + ph + (H - py - ph - holeH) * 0.46;
+          const count = Math.max(6, Math.round(W / (holeW * 2.15)));
+          const margin = shortEdge * 0.04;
+          const step = (W - margin * 2 - holeW) / (count - 1);
+          for (let i = 0; i < count; i++) {
+            const hx = margin + i * step;
+            drawRoundedPath(ctx, hx, topY, holeW, holeH, holeR); ctx.fill();
+            drawRoundedPath(ctx, hx, botY, holeW, holeH, holeR); ctx.fill();
+          }
+          if (captionMode !== 'hidden') {
+            const fs = Math.max(6.2, shortEdge * 0.027);
+            ctx.save();
+            ctx.fillStyle = '#EB9E4C';
+            ctx.shadowColor = 'rgba(235,158,76,0.45)';
+            ctx.shadowBlur = 4;
+            ctx.font = `700 ${fs}px "SF Mono", Menlo, monospace`;
+            ctx.textBaseline = 'middle';
+            ctx.textAlign = 'left';
+            ctx.fillText(hasExif && exif.iso ? `PORTRA · ${exif.iso}` : 'KODAK PORTRA 400', margin, py * 0.2);
+            ctx.textAlign = 'right';
+            ctx.fillText('▸ 24A', W - margin, py * 0.2);
+            ctx.textAlign = 'left';
+            ctx.fillText(exif.filmDate || '26 12 08', margin, H - (H - py - ph) * 0.18);
+            ctx.textAlign = 'right';
+            ctx.fillText(hasExif ? [exif.focal, exif.aperture].filter(Boolean).join('  ') : '35MM CINE', W - margin, H - (H - py - ph) * 0.18);
+            ctx.restore();
+          }
+        } else {
+          const holeW = shortEdge * 0.044;
+          const holeH = shortEdge * 0.060;
+          const holeR = holeW * 0.22;
+          const leftX = (px - holeW) * 0.5;
+          const rightX = px + pw + (W - px - pw - holeW) * 0.5;
+          const usableTop = py;
+          const usableBot = py + ph;
+          const count = Math.max(6, Math.round((usableBot - usableTop) / (holeH * 2.0)));
+          const step = (usableBot - usableTop - holeH) / (count - 1);
+          for (let i = 0; i < count; i++) {
+            const hy = usableTop + i * step;
+            drawRoundedPath(ctx, leftX, hy, holeW, holeH, holeR); ctx.fill();
+            drawRoundedPath(ctx, rightX, hy, holeW, holeH, holeR); ctx.fill();
+          }
+          if (captionMode !== 'hidden') {
+            const bandY = py + ph;
+            const bandH = H - bandY;
+            const fs = Math.max(6.2, Math.min(bandH * 0.42, shortEdge * 0.032));
+            ctx.save();
+            ctx.fillStyle = '#EB9E4C';
+            ctx.shadowColor = 'rgba(235,158,76,0.45)';
+            ctx.shadowBlur = 4;
+            ctx.font = `700 ${fs}px "SF Mono", Menlo, monospace`;
+            ctx.textBaseline = 'middle';
+            ctx.textAlign = 'left';
+            ctx.fillText(hasExif && exif.iso ? `PORTRA · ${exif.iso} · 24A` : 'PORTRA 400 · 24A', px, bandY + bandH * 0.52);
+            ctx.textAlign = 'right';
+            ctx.fillText(exif.filmDate || '26 12 08', px + pw, bandY + bandH * 0.52);
+            ctx.restore();
+          }
+        }
+        break;
+      }
+
+      case 'washi-gold-leaf': {
+        ctx.fillStyle = '#F6F1E6';
+        ctx.fillRect(0, 0, W, H);
+        drawTileOrCover(ctx, images.washi, 0, 0, W, H, 1.0);
+
+        const outIn = Math.max(4, shortEdge * 0.028);
+        const gap = Math.max(2, shortEdge * 0.011);
+        ctx.strokeStyle = 'rgba(186, 148, 74, 0.65)';
+        ctx.lineWidth = Math.max(0.9, shortEdge * 0.0028);
+        ctx.strokeRect(outIn, outIn, W - outIn * 2, H - outIn * 2);
+        ctx.strokeStyle = 'rgba(186, 148, 74, 0.34)';
+        ctx.lineWidth = Math.max(0.6, shortEdge * 0.0018);
+        ctx.strokeRect(outIn + gap, outIn + gap, W - (outIn + gap) * 2, H - (outIn + gap) * 2);
+
+        ctx.save();
+        ctx.shadowColor = 'rgba(66, 52, 32, 0.22)';
+        ctx.shadowBlur = shortEdge * 0.036;
+        ctx.shadowOffsetY = shortEdge * 0.012;
+        ctx.fillStyle = '#FFF';
+        ctx.fillRect(px, py, pw, ph);
+        ctx.restore();
+
+        ctx.drawImage(photoImg, px, py, pw, ph);
+        ctx.strokeStyle = 'rgba(166, 134, 72, 0.28)';
+        ctx.lineWidth = Math.max(0.7, shortEdge * 0.002);
+        ctx.strokeRect(px, py, pw, ph);
+
+        if (captionMode !== 'hidden') {
+          const bandY = py + ph;
+          const bandH = H - bandY;
+          const cy = bandY + bandH * 0.48;
+          const fs = Math.max(6.8, Math.min(bandH * 0.28, shortEdge * 0.036));
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#5B5041';
+          ctx.font = `500 ${fs}px Georgia, "Songti SC", "STSong", serif`;
+          const dateOnly = (exif.date || '2026.12.08').split(' · ')[0];
+          const text = `${dateOnly}  ·  拾 光 集`;
+          ctx.fillText(text, W * 0.5 - fs * 0.6, cy);
+
+          const seal = Math.max(8, fs * 1.18);
+          const sx = W * 0.5 + ctx.measureText(text).width * 0.5 + fs * 0.2;
+          const sy = cy - seal * 0.5;
+          ctx.fillStyle = '#B8332A';
+          drawRoundedPath(ctx, sx, sy, seal, seal, seal * 0.14);
+          ctx.fill();
+          ctx.fillStyle = '#FAF4E8';
+          ctx.font = `700 ${seal * 0.62}px "Songti SC", serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText('糖', sx + seal * 0.5, cy + 0.4);
+        }
+        break;
+      }
+
+      case 'vintage-stamp-atelier': {
+        ctx.fillStyle = '#F4EDE0';
+        ctx.fillRect(0, 0, W, H);
+        drawTileOrCover(ctx, images.cotton, 0, 0, W, H, 1.0);
+
+        const ruleIn = Math.max(5, shortEdge * 0.032);
+        ctx.strokeStyle = 'rgba(128, 112, 88, 0.24)';
+        ctx.lineWidth = Math.max(0.7, shortEdge * 0.0022);
+        ctx.strokeRect(ruleIn, ruleIn, W - ruleIn * 2, H - ruleIn * 2);
+
+        const stickerMax = shortEdge * 0.34;
+        if (images.stickerTL && images.stickerTL.naturalWidth) {
+          const sc = stickerMax / Math.max(images.stickerTL.naturalWidth, images.stickerTL.naturalHeight);
+          const sw = images.stickerTL.naturalWidth * sc;
+          const sh = images.stickerTL.naturalHeight * sc;
+          ctx.drawImage(images.stickerTL, ruleIn * 0.45, ruleIn * 0.45, sw, sh);
+        }
+        if (images.stickerBR && images.stickerBR.naturalWidth) {
+          const sc = stickerMax / Math.max(images.stickerBR.naturalWidth, images.stickerBR.naturalHeight);
+          const sw = images.stickerBR.naturalWidth * sc;
+          const sh = images.stickerBR.naturalHeight * sc;
+          ctx.drawImage(images.stickerBR, W - sw - ruleIn * 0.45, H - sh - ruleIn * 0.45, sw, sh);
+        }
+
+        const trim = Math.max(2, shortEdge * 0.016);
+        ctx.save();
+        ctx.shadowColor = 'rgba(72, 58, 40, 0.22)';
+        ctx.shadowBlur = shortEdge * 0.04;
+        ctx.shadowOffsetY = shortEdge * 0.014;
+        ctx.fillStyle = '#FCF9F2';
+        ctx.fillRect(px - trim, py - trim, pw + trim * 2, ph + trim * 2);
+        ctx.restore();
+
+        ctx.drawImage(photoImg, px, py, pw, ph);
+
+        if (captionMode !== 'hidden') {
+          const bandY = py + ph + trim;
+          const bandH = H - bandY;
+          const cy = bandY + bandH * 0.5;
+          const fs = Math.max(6.8, Math.min(bandH * 0.27, shortEdge * 0.036));
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#5D5242';
+          ctx.font = `italic 500 ${fs}px Georgia, "Songti SC", serif`;
+          ctx.fillText(`Atelier Journal  ·  ${exif.shortDate || 'Dec 08, 2026'}`, W * 0.5, cy);
+        }
+        break;
+      }
+    }
+  }
+
+  /* ====== 5. Interactive State Management ====== */
+  const state = {
+    photoKey: 'portrait',
+    customPhoto: null,
+    customExif: null,
+    exifKey: 'canon',
+    activeTab: 'frame',
+    phoneCat: 'all',
+    galleryCat: 'all',
+    frameId: 'exif-gallery-white',
+    widthScale: 1.0,
+    captionMode: 'full',
+    comparing: false,
+    fullscreen: false,
+    undoStack: [],
+    redoStack: [],
+  };
+
+  function getActivePhoto() { return state.customPhoto || images[state.photoKey]; }
+  function getActiveExif() { return state.customExif || EXIF_PRESETS[state.exifKey]; }
+
+  function snapshot() {
+    return { frameId: state.frameId, widthScale: state.widthScale, captionMode: state.captionMode };
+  }
+
+  function commitChange(mutate) {
+    const before = snapshot();
+    mutate();
+    const after = snapshot();
+    if (before.frameId !== after.frameId || before.widthScale !== after.widthScale || before.captionMode !== after.captionMode) {
+      state.undoStack.push(before);
+      if (state.undoStack.length > 30) state.undoStack.shift();
+      state.redoStack = [];
+      syncHistoryButtons();
+    }
+  }
+
+  function getFrameSpec(id) { return FRAMES.find(f => f.id === id) || null; }
+
+  function normalizeCaptionMode(frameId, current) {
+    const spec = getFrameSpec(frameId);
+    if (!spec || !spec.captionModes.length) return 'hidden';
+    return spec.captionModes.includes(current) ? current : spec.captionModes[0];
+  }
+
+  /* ====== 6. DOM Wiring & Rendering ====== */
+  const el = {
+    workspace: document.getElementById('workspace'),
+    editorCanvas: document.getElementById('editorCanvas'),
+    canvasWrap: document.getElementById('canvasWrap'),
+    edTopbar: document.getElementById('edTopbar'),
+    edBottomStack: document.getElementById('edBottomStack'),
+    canvasActions: document.getElementById('canvasActions'),
+    cropOverlay: document.getElementById('cropOverlay'),
+    cropBadge: document.getElementById('cropBadge'),
+    inlineToast: document.getElementById('inlineToast'),
+    finetuneBar: document.getElementById('finetuneBar'),
+    widthSlider: document.getElementById('widthSlider'),
+    widthVal: document.getElementById('widthVal'),
+    btnCaptionMode: document.getElementById('btnCaptionMode'),
+    frameStrip: document.getElementById('frameStrip'),
+    catBar: document.getElementById('catBar'),
+    frameDeck: document.getElementById('frameDeck'),
+    otherTabDeck: document.getElementById('otherTabDeck'),
+    otherTabTitle: document.getElementById('otherTabTitle'),
+    otherTabDesc: document.getElementById('otherTabDesc'),
+    btnBackToFrame: document.getElementById('btnBackToFrame'),
+    frameEditedDot: document.getElementById('frameEditedDot'),
+    btnUndo: document.getElementById('btnUndo'),
+    btnRedo: document.getElementById('btnRedo'),
+    btnReset: document.getElementById('btnReset'),
+    btnDone: document.getElementById('btnDone'),
+    btnCancel: document.getElementById('btnCancel'),
+    btnCompare: document.getElementById('btnCompare'),
+    galleryCatSeg: document.getElementById('galleryCatSeg'),
+    galleryGrid: document.getElementById('galleryGrid'),
+    fileInput: document.getElementById('fileInput'),
+    exifDot: document.getElementById('exifDot'),
+    exifReadout: document.getElementById('exifReadout'),
+    exifNote: document.getElementById('exifNote'),
+  };
+
+  let toastTimer = null;
+  function showToast(msg) {
+    el.inlineToast.textContent = msg;
+    el.inlineToast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.inlineToast.classList.remove('show'), 1800);
+  }
+
+  function syncHistoryButtons() {
+    el.btnUndo.disabled = state.undoStack.length === 0;
+    el.btnRedo.disabled = state.redoStack.length === 0;
+  }
+
+  function syncExifBanner() {
+    const ex = getActiveExif();
+    const params = [ex.camera, ex.focal, ex.aperture, ex.shutter, ex.iso].filter(Boolean).join(' · ');
+    const has = Boolean(params);
+    el.exifDot.classList.toggle('fallback', !has);
+    el.exifReadout.textContent = has
+      ? `当前 EXIF（${ex.sourceLabel}）：${params}`
+      : `当前 EXIF（${ex.sourceLabel}）：未检测到拍摄参数，自动优雅降级为日期/简洁版式`;
+  }
+
+  function captionLabel(mode, spec) {
+    if (!spec || !spec.captionModes.length) return '';
+    if (mode === 'full') return '信息: 完整参数';
+    if (mode === 'minimal') return (spec.category === 'exif' || spec.category === 'gallery') ? '信息: 极简签名' : '印记: 显示';
+    return '信息: 隐藏';
+  }
+
+  function renderMainEditor() {
+    const photo = getActivePhoto();
+    if (!photo) return;
+    const rect = el.canvasWrap.getBoundingClientRect();
+    const maxW = Math.max(220, rect.width - 28);
+    const maxH = Math.max(220, rect.height - 28);
+
+    const hideFrameNow = state.comparing || state.activeTab === 'crop';
+    const effectiveFrameId = hideFrameNow ? null : state.frameId;
+    const mode = normalizeCaptionMode(effectiveFrameId, state.captionMode);
+
+    renderFramedPhoto(el.editorCanvas, photo, {
+      frameId: effectiveFrameId,
+      widthScale: state.widthScale,
+      captionMode: mode,
+      exif: getActiveExif(),
+      maxW,
+      maxH,
+    });
+
+    const spec = getFrameSpec(state.frameId);
+    el.finetuneBar.classList.toggle('inactive', !spec);
+    el.widthSlider.value = Math.round(state.widthScale * 100);
+    el.widthVal.textContent = Math.round(state.widthScale * 100) + '%';
+
+    if (spec && spec.captionModes.length > 0) {
+      const m = normalizeCaptionMode(spec.id, state.captionMode);
+      el.btnCaptionMode.style.display = 'inline-flex';
+      el.btnCaptionMode.textContent = captionLabel(m, spec);
+      el.btnCaptionMode.classList.toggle('off', m === 'hidden');
+    } else {
+      el.btnCaptionMode.style.display = 'none';
+    }
+
+    el.frameEditedDot.classList.toggle('on', Boolean(state.frameId));
+    el.cropOverlay.classList.toggle('show', state.activeTab === 'crop');
+    el.cropBadge.classList.toggle('show', state.activeTab === 'crop' && Boolean(state.frameId));
+    syncExifBanner();
+  }
+
+  function buildPhoneCategoryBar() {
+    el.catBar.innerHTML = '';
+    CATEGORIES.forEach(c => {
+      const btn = document.createElement('button');
+      btn.className = 'cat-pill' + (state.phoneCat === c.id ? ' active' : '');
+      btn.textContent = c.label;
+      btn.onclick = () => {
+        state.phoneCat = c.id;
+        buildPhoneCategoryBar();
+        buildPhoneFrameStrip();
+      };
+      el.catBar.appendChild(btn);
+    });
+  }
+
+  function buildPhoneFrameStrip() {
+    el.frameStrip.innerHTML = '';
+    const photo = getActivePhoto();
+
+    const noneCard = document.createElement('div');
+    noneCard.className = 'f-card' + (!state.frameId ? ' active' : '');
+    noneCard.innerHTML = `
+      <div class="f-thumb-box">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" style="color:var(--muted)">
+          <circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>
+        </svg>
+      </div>
+      <div class="f-name">无相框</div>
+    `;
+    noneCard.onclick = () => {
+      commitChange(() => { state.frameId = null; });
+      syncAllSelections();
+      showToast('已清除相框');
+    };
+    el.frameStrip.appendChild(noneCard);
+
+    const list = state.phoneCat === 'all' ? FRAMES : FRAMES.filter(f => f.category === state.phoneCat);
+    list.forEach(frame => {
+      const card = document.createElement('div');
+      card.className = 'f-card' + (state.frameId === frame.id ? ' active' : '');
+      const box = document.createElement('div');
+      box.className = 'f-thumb-box';
+      const cv = document.createElement('canvas');
+      box.appendChild(cv);
+      if (frame.category === 'exif') {
+        const tag = document.createElement('span');
+        tag.className = 'f-tag';
+        tag.textContent = 'EXIF';
+        box.appendChild(tag);
+      }
+      const name = document.createElement('div');
+      name.className = 'f-name';
+      name.textContent = frame.name;
+      card.appendChild(box);
+      card.appendChild(name);
+
+      card.onclick = () => {
+        commitChange(() => {
+          state.frameId = frame.id;
+          state.captionMode = normalizeCaptionMode(frame.id, state.captionMode);
+        });
+        syncAllSelections();
+      };
+      el.frameStrip.appendChild(card);
+
+      if (photo) {
+        renderFramedPhoto(cv, photo, {
+          frameId: frame.id,
+          widthScale: 1.0,
+          captionMode: frame.captionModes[0] || 'hidden',
+          exif: getActiveExif(),
+          maxW: 56,
+          maxH: 56,
+        });
+      }
+    });
+  }
+
+  function buildGalleryCategoryBar() {
+    el.galleryCatSeg.innerHTML = '';
+    CATEGORIES.forEach(c => {
+      const btn = document.createElement('button');
+      btn.className = 'seg-btn' + (state.galleryCat === c.id ? ' active' : '');
+      btn.textContent = c.label;
+      btn.onclick = () => {
+        state.galleryCat = c.id;
+        buildGalleryCategoryBar();
+        buildGalleryWall();
+      };
+      el.galleryCatSeg.appendChild(btn);
+    });
+  }
+
+  function buildGalleryWall() {
+    el.galleryGrid.innerHTML = '';
+    const photo = getActivePhoto();
+    const list = state.galleryCat === 'all' ? FRAMES : FRAMES.filter(f => f.category === state.galleryCat);
+
+    list.forEach(frame => {
+      const card = document.createElement('article');
+      card.className = 'g-card' + (state.frameId === frame.id ? ' active' : '');
+      card.dataset.frameId = frame.id;
+
+      const stage = document.createElement('div');
+      stage.className = 'g-stage';
+      const cv = document.createElement('canvas');
+      stage.appendChild(cv);
+
+      const badge = document.createElement('span');
+      badge.className = 'g-badge' + (frame.highlight ? ' accent' : '');
+      badge.textContent = frame.engine;
+      stage.appendChild(badge);
+
+      const meta = document.createElement('div');
+      meta.className = 'g-meta';
+      meta.innerHTML = `
+        <div class="g-meta-top">
+          <span class="g-title">${frame.name}</span>
+          <span class="g-cat">${frame.catLabel}</span>
+        </div>
+        <div class="g-desc">${frame.desc}</div>
+      `;
+
+      card.appendChild(stage);
+      card.appendChild(meta);
+      card.onclick = () => {
+        state.activeTab = 'frame';
+        syncTabView();
+        commitChange(() => {
+          state.frameId = frame.id;
+          state.captionMode = normalizeCaptionMode(frame.id, state.captionMode);
+        });
+        syncAllSelections();
+        showToast(`已切换：${frame.name}`);
+      };
+
+      el.galleryGrid.appendChild(card);
+
+      if (photo) {
+        renderFramedPhoto(cv, photo, {
+          frameId: frame.id,
+          widthScale: 1.0,
+          captionMode: frame.captionModes[0] || 'hidden',
+          exif: getActiveExif(),
+          maxW: 255,
+          maxH: 255,
+        });
+      }
+    });
+  }
+
+  function syncAllSelections() {
+    renderMainEditor();
+    buildPhoneFrameStrip();
+    document.querySelectorAll('.g-card').forEach(node => {
+      node.classList.toggle('active', node.dataset.frameId === state.frameId);
+    });
+  }
+
+  function syncTabView() {
+    document.querySelectorAll('#edDock .dock-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
+    });
+    const isFrame = state.activeTab === 'frame';
+    el.frameDeck.style.display = isFrame ? 'block' : 'none';
+    el.otherTabDeck.style.display = isFrame ? 'none' : 'flex';
+    const tabMeta = {
+      filter: ['滤镜（204 款 LUT）', '滤镜实时作用于相框内部的照片本体，不改变相框色彩。'],
+      tone: ['光影与调色', '所有调色与局部蒙版非破坏性保存，与相框叠加实时出片。'],
+      crop: ['构图裁切（演示协同）', '进入「构图」Tab 时自动临时收起相框，切回后相框按新裁切比例自动包裹。'],
+      effect: ['质感效果', '纹理、清晰度、暗角与胶片颗粒均作用于照片画面本身。'],
+      portrait: ['人像面部提亮', '支持智能人脸识别与局部光影调节，完成后自动回归带框成片。'],
+    };
+    if (!isFrame && tabMeta[state.activeTab]) {
+      el.otherTabTitle.textContent = tabMeta[state.activeTab][0];
+      el.otherTabDesc.textContent = tabMeta[state.activeTab][1];
+    }
+    renderMainEditor();
+  }
+
+  /* ====== 7. Event Listeners ====== */
+  document.querySelectorAll('#viewModeSeg .seg-btn').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('#viewModeSeg .seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      el.workspace.classList.remove('mode-phone', 'mode-gallery');
+      if (btn.dataset.mode === 'phone') el.workspace.classList.add('mode-phone');
+      if (btn.dataset.mode === 'gallery') el.workspace.classList.add('mode-gallery');
+      setTimeout(() => { renderMainEditor(); buildGalleryWall(); }, 40);
+    };
+  });
+
+  document.querySelectorAll('#aspectSeg .seg-btn').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('#aspectSeg .seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.customPhoto = null;
+      state.customExif = null;
+      state.photoKey = btn.dataset.photo;
+      renderMainEditor();
+      buildPhoneFrameStrip();
+      buildGalleryWall();
+    };
+  });
+
+  document.querySelectorAll('#exifPresetSeg .seg-btn').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('#exifPresetSeg .seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.customExif = null;
+      state.exifKey = btn.dataset.exif;
+      renderMainEditor();
+      buildPhoneFrameStrip();
+      buildGalleryWall();
+    };
+  });
+
+  // Local file upload + REAL binary EXIF extraction
+  el.fileInput.onchange = e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+
+    const abReader = new FileReader();
+    abReader.onload = abEv => {
+      const realExif = parseJpegExif(abEv.target.result);
+      const urlReader = new FileReader();
+      urlReader.onload = urlEv => {
+        const img = new Image();
+        img.onload = () => {
+          state.customPhoto = img;
+          state.customExif = realExif;
+          document.querySelectorAll('#aspectSeg .seg-btn').forEach(b => b.classList.remove('active'));
+          if (realExif) {
+            document.querySelectorAll('#exifPresetSeg .seg-btn').forEach(b => b.classList.remove('active'));
+            showToast(`已读取真实 EXIF：${realExif.camera || realExif.focal || '已解析'}`);
+          } else {
+            showToast('已载入照片（该图无 EXIF，沿用当前模拟参数）');
+          }
+          renderMainEditor();
+          buildPhoneFrameStrip();
+          buildGalleryWall();
+        };
+        img.src = urlEv.target.result;
+      };
+      urlReader.readAsDataURL(file);
+    };
+    abReader.readAsArrayBuffer(file);
+  };
+
+  let sliderStartSnap = null;
+  el.widthSlider.addEventListener('pointerdown', () => { sliderStartSnap = snapshot(); });
+  el.widthSlider.addEventListener('input', () => {
+    let val = parseInt(el.widthSlider.value, 10);
+    if (Math.abs(val - 100) <= 3) { val = 100; el.widthSlider.value = 100; }
+    state.widthScale = val / 100;
+    renderMainEditor();
+  });
+  el.widthSlider.addEventListener('change', () => {
+    if (sliderStartSnap && sliderStartSnap.widthScale !== state.widthScale) {
+      state.undoStack.push(sliderStartSnap);
+      state.redoStack = [];
+      syncHistoryButtons();
+    }
+    sliderStartSnap = null;
+  });
+
+  el.btnCaptionMode.onclick = () => {
+    const spec = getFrameSpec(state.frameId);
+    if (!spec || !spec.captionModes.length) return;
+    commitChange(() => {
+      const cur = normalizeCaptionMode(spec.id, state.captionMode);
+      const nextIdx = (spec.captionModes.indexOf(cur) + 1) % spec.captionModes.length;
+      state.captionMode = spec.captionModes[nextIdx];
+    });
+    renderMainEditor();
+  };
+
+  document.querySelectorAll('#edDock .dock-tab').forEach(btn => {
+    btn.onclick = () => {
+      state.activeTab = btn.dataset.tab;
+      syncTabView();
+    };
+  });
+  el.btnBackToFrame.onclick = () => { state.activeTab = 'frame'; syncTabView(); };
+
+  el.btnUndo.onclick = () => {
+    if (!state.undoStack.length) return;
+    state.redoStack.push(snapshot());
+    Object.assign(state, state.undoStack.pop());
+    syncHistoryButtons();
+    syncAllSelections();
+  };
+  el.btnRedo.onclick = () => {
+    if (!state.redoStack.length) return;
+    state.undoStack.push(snapshot());
+    Object.assign(state, state.redoStack.pop());
+    syncHistoryButtons();
+    syncAllSelections();
+  };
+  el.btnReset.onclick = () => {
+    commitChange(() => { state.frameId = null; state.widthScale = 1.0; state.captionMode = 'full'; });
+    syncAllSelections();
+    showToast('已复位相框调整');
+  };
+  el.btnDone.onclick = () => {
+    const spec = getFrameSpec(state.frameId);
+    showToast(spec ? `已非破坏性保存「${spec.name}」` : '已保存（无相框）');
+  };
+  el.btnCancel.onclick = () => showToast('返回详情页（未改动原图）');
+
+  function setCompare(on) {
+    state.comparing = on;
+    el.btnCompare.classList.toggle('pressing', on);
+    renderMainEditor();
+  }
+  el.btnCompare.addEventListener('pointerdown', e => { e.stopPropagation(); setCompare(true); });
+  window.addEventListener('pointerup', () => { if (state.comparing) setCompare(false); });
+  el.btnCompare.addEventListener('pointerleave', () => { if (state.comparing) setCompare(false); });
+
+  el.canvasWrap.onclick = e => {
+    if (e.target.closest('.ed-canvas-actions')) return;
+    state.fullscreen = !state.fullscreen;
+    el.edTopbar.classList.toggle('hidden-chrome', state.fullscreen);
+    el.edBottomStack.classList.toggle('hidden-chrome', state.fullscreen);
+    el.canvasActions.classList.toggle('hidden-chrome', state.fullscreen);
+  };
+
+  window.addEventListener('resize', () => renderMainEditor());
+
+  /* ====== 8. Boot ====== */
+  loadAllImages().then(() => {
+    buildPhoneCategoryBar();
+    buildGalleryCategoryBar();
+    buildPhoneFrameStrip();
+    buildGalleryWall();
+    renderMainEditor();
+    syncHistoryButtons();
+  });
+})();
+</script>
+</body>
+</html>

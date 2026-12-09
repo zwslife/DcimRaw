@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dcimgallery.raw.GalleryApp
+import com.dcimgallery.raw.core.frame.PhotoFrameExif
+import com.dcimgallery.raw.core.frame.PhotoFrameSelection
 import com.dcimgallery.raw.core.geometry.PhotoGeometry
 import com.dcimgallery.raw.core.tone.*
 import com.dcimgallery.raw.data.db.PhotoEntity
@@ -93,6 +95,7 @@ private enum class DeckStructureKey {
     TONE_GRADING,
     EFFECT,
     PORTRAIT,
+    FRAME,
 }
 
 private enum class UpperStructureKey {
@@ -108,6 +111,7 @@ private enum class UpperStructureKey {
     ROOT_CROP,
     ROOT_EFFECT,
     ROOT_PORTRAIT,
+    ROOT_FRAME,
 }
 
 /** Unified 6-layer PixCake-inspired Darkroom Editor with PixCake Gold (#FFE050), full 204-LUT catalog, and 3->2 vertical drill-down. */
@@ -120,6 +124,8 @@ internal fun PhotoEditorScreen(
     layers: List<MaskLayer>,
     geometry: PhotoGeometry,
     filter: FilterSelection?,
+    photoFrame: PhotoFrameSelection?,
+    photoExif: PhotoFrameExif?,
     filterSource: Bitmap?,
     busy: Boolean,
     onTone: (ToneParams) -> Unit,
@@ -127,6 +133,7 @@ internal fun PhotoEditorScreen(
     onGeometry: (PhotoGeometry) -> Unit,
     onSelectFilter: (String?) -> Unit,
     onFilterStrength: (String, Int) -> Unit,
+    onPhotoFrame: (PhotoFrameSelection?) -> Unit,
     onFinish: (Boolean) -> Unit,
     onEnsureEngine: () -> Unit,
     origin: PhotoEditOrigin?,
@@ -146,6 +153,7 @@ internal fun PhotoEditorScreen(
     EditorDarkroomTheme {
         val context = LocalContext.current
         val luts = remember(context) { (context.applicationContext as GalleryApp).cubeLuts }
+        val frameAssets = remember(context) { (context.applicationContext as GalleryApp).photoFrameAssets }
         val haptic = LocalHapticFeedback.current
         val scope = rememberCoroutineScope()
         val gesture = remember { PagerGestureState() }
@@ -174,9 +182,14 @@ internal fun PhotoEditorScreen(
         // Bundled 3D LUT filter group & live thumbnail preview cache
         var filterGroup by rememberSaveable(photo.uri, nav.filterCollection) { mutableStateOf<String?>(null) }
         var filterPreviews by remember(photo.uri, filterSource, geometry) { mutableStateOf<FilterPreviews?>(null) }
+        var framePreviews by remember(photo.uri, frame, geometry, photoExif) { mutableStateOf<PhotoFramePreviewCache?>(null) }
         val previewBaseBitmap = filterSource ?: decoded
         LaunchedEffect(previewBaseBitmap, geometry, luts) {
             filterPreviews = FilterPreviews(buildFilterSample(previewBaseBitmap, geometry), luts)
+        }
+        LaunchedEffect(frame, geometry, photoExif, frameAssets) {
+            val sample = buildFilterSample(frame, geometry)
+            framePreviews = PhotoFramePreviewCache(sample, photoExif ?: PhotoFrameExif(), frameAssets)
         }
 
         // Sub-selections inside L3 / Effect / Grading / HSL
@@ -248,7 +261,7 @@ internal fun PhotoEditorScreen(
             }
         }
 
-        fun currentSnapshot() = EditorSnapshot(tone, layers, geometry, filter)
+        fun currentSnapshot() = EditorSnapshot(tone, layers, geometry, filter, photoFrame)
 
         fun restoreSnapshot(snapshot: EditorSnapshot) {
             onGesture(true)
@@ -262,6 +275,7 @@ internal fun PhotoEditorScreen(
                 onSelectFilter(prevFilter.id)
                 onFilterStrength(prevFilter.id, prevFilter.strength)
             }
+            onPhotoFrame(snapshot.frame)
             onGesture(false)
         }
 
@@ -490,6 +504,7 @@ internal fun PhotoEditorScreen(
             }
             nav.rootTab == EditorRootTab.EFFECT -> DeckStructureKey.EFFECT
             nav.rootTab == EditorRootTab.PORTRAIT -> DeckStructureKey.PORTRAIT
+            nav.rootTab == EditorRootTab.FRAME -> DeckStructureKey.FRAME
             else -> DeckStructureKey.NONE
         }
 
@@ -509,6 +524,7 @@ internal fun PhotoEditorScreen(
             nav.rootTab == EditorRootTab.TONE -> UpperStructureKey.ROOT_TONE
             nav.rootTab == EditorRootTab.CROP -> UpperStructureKey.ROOT_CROP
             nav.rootTab == EditorRootTab.EFFECT -> UpperStructureKey.ROOT_EFFECT
+            nav.rootTab == EditorRootTab.FRAME -> UpperStructureKey.ROOT_FRAME
             else -> UpperStructureKey.ROOT_PORTRAIT
         }
 
@@ -639,7 +655,15 @@ internal fun PhotoEditorScreen(
                                         transformOrigin = TransformOrigin(0f, 0f)
                                     }
                             ) {
-                                PhotoGeometryViewport(displayedFrame, displayedGeometry, photo.displayName, Modifier.fillMaxSize()) {
+                                val displayedPhotoFrame = if (comparing || nav.isMaskRangeMode) null else photoFrame
+                                PhotoFramedViewport(
+                                    bitmap = displayedFrame,
+                                    geometry = displayedGeometry,
+                                    frame = displayedPhotoFrame,
+                                    exif = photoExif,
+                                    description = photo.displayName,
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
                                     val overlayLayer = when {
                                         nav.isMaskRangeMode -> scopeMask
                                         flashMaskId != null -> layers.firstOrNull { it.id == flashMaskId }
@@ -1294,6 +1318,16 @@ internal fun PhotoEditorScreen(
                                             }
                                         }
 
+                                        DeckStructureKey.FRAME -> {
+                                            PhotoFrameDeck(
+                                                category = nav.frameCategory,
+                                                selectedFrame = photoFrame,
+                                                previewCache = framePreviews,
+                                                onSelectFrame = onPhotoFrame,
+                                                onGesture = onGesture,
+                                            )
+                                        }
+
                                         DeckStructureKey.NONE -> Unit
                                     }
                                 }
@@ -1588,6 +1622,13 @@ internal fun PhotoEditorScreen(
                                 }
                             }
 
+                            UpperStructureKey.ROOT_FRAME -> {
+                                PhotoFrameCategoryBar(
+                                    selected = nav.frameCategory,
+                                    onSelect = { nav = nav.selectFrameCategory(it) },
+                                )
+                            }
+
                             UpperStructureKey.ROOT_PORTRAIT -> {
                                 val faceMasks = layers.filter { it.id.startsWith("face-light:") }
                                 Row(
@@ -1676,7 +1717,7 @@ internal fun PhotoEditorScreen(
                                 ) {
                                     EditorRootTab.entries.forEach { tab ->
                                         val active = nav.rootTab == tab
-                                        val edited = hasRootTabEdits(tab, activeTone, layers, geometry, filter)
+                                        val edited = hasRootTabEdits(tab, activeTone, layers, geometry, filter, photoFrame)
                                         Column(
                                             Modifier
                                                 .weight(1f)
@@ -1898,9 +1939,10 @@ private fun verticalTransitionSpec(
 private fun rootTabSymbol(tab: EditorRootTab): StudioSymbol = when (tab) {
     EditorRootTab.FILTER -> StudioSymbol.Filter
     EditorRootTab.TONE -> StudioSymbol.Sun
-    EditorRootTab.CROP -> StudioSymbol.Frame
+    EditorRootTab.CROP -> StudioSymbol.Crop
     EditorRootTab.EFFECT -> StudioSymbol.Sparkles
     EditorRootTab.PORTRAIT -> StudioSymbol.Focus
+    EditorRootTab.FRAME -> StudioSymbol.Frame
 }
 
 private fun filterCollectionSymbol(collection: FilterCollection): StudioSymbol = when (collection) {

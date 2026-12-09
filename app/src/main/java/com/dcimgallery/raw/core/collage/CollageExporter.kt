@@ -149,7 +149,7 @@ class CollageExporter(
 
     private fun applyEditsIfNeeded(source: Bitmap, edits: PhotoEdits?): Bitmap {
         if (edits == null || !edits.hasVisibleChanges) return source
-        val rendered = edits.render(source, app.cubeLuts)
+        val rendered = edits.render(source, app.cubeLuts, includeFrame = false)
         if (rendered !== source && !source.isRecycled) source.recycle()
         return rendered
     }

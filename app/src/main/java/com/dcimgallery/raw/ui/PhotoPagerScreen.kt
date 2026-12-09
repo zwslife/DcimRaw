@@ -109,6 +109,9 @@ import com.dcimgallery.raw.core.coil.galleryThumbnail
 import com.dcimgallery.raw.core.coil.preferQuick
 import com.dcimgallery.raw.core.coil.videoPoster
 import com.dcimgallery.raw.core.exif.ExifInfo
+import com.dcimgallery.raw.core.frame.PhotoFrameExif
+import com.dcimgallery.raw.core.frame.PhotoFrameSelection
+import com.dcimgallery.raw.core.frame.hasEffect as hasFrameEffect
 import com.dcimgallery.raw.core.tone.ToneParams
 import com.dcimgallery.raw.core.tone.MaskLayer
 import com.dcimgallery.raw.core.tone.FilterSelection
@@ -176,6 +179,7 @@ internal fun PhotoPagerScreen(
     toneFull: Pair<String, Bitmap>?,
     masks: Map<String, List<MaskLayer>>,
     filters: Map<String, FilterSelection?>,
+    frames: Map<String, PhotoFrameSelection?>,
     geometry: Map<String, PhotoGeometry>,
     canPasteEdits: Boolean,
     onCopyEdits: (String) -> Unit,
@@ -918,8 +922,42 @@ internal fun PhotoPagerScreen(
                                 GalleryVideoSurface(playback, ratio, Modifier.fillMaxSize())
                             }
                             if (playback?.frameAvailable != true && source != null) {
-                                PhotoGeometryViewport(source, geometry[photo.uri] ?: PhotoGeometry(),
-                                    photo.displayName, Modifier.fillMaxSize(), alignment = previewAlignment)
+                                val activePhotoFrame = frames[photo.uri]
+                                val pagerFrameExif by produceState<PhotoFrameExif?>(
+                                    initialValue = captureResult?.takeIf { it.first.uri == photo.uri }?.second?.exif
+                                        ?.let { PhotoFrameExif.from(it, photo.takenAt) },
+                                    photo.uri,
+                                    activePhotoFrame.hasFrameEffect,
+                                    captureResult,
+                                ) {
+                                    if (!activePhotoFrame.hasFrameEffect) {
+                                        value = null
+                                        return@produceState
+                                    }
+                                    val cached = captureResult?.takeIf { it.first.uri == photo.uri }?.second?.exif
+                                    value = if (cached != null) {
+                                        PhotoFrameExif.from(cached, photo.takenAt)
+                                    } else {
+                                        withContext(Dispatchers.IO) {
+                                            PhotoFrameExif.readForPhoto(
+                                                context = context,
+                                                uriString = photo.uri,
+                                                takenAt = photo.takenAt,
+                                                sizeBytes = photo.sizeBytes,
+                                                lastModified = photo.lastModified,
+                                            )
+                                        }
+                                    }
+                                }
+                                PhotoFramedViewport(
+                                    bitmap = source,
+                                    geometry = geometry[photo.uri] ?: PhotoGeometry(),
+                                    frame = activePhotoFrame,
+                                    exif = pagerFrameExif,
+                                    description = photo.displayName,
+                                    modifier = Modifier.fillMaxSize(),
+                                    alignment = previewAlignment,
+                                )
                             } else if (playback?.frameAvailable != true) {
                                 Box(Modifier.fillMaxSize()) {
                                     stripFrame?.takeIf { it.uri == photo.uri }?.let { frame ->

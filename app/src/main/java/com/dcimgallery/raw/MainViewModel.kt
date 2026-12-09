@@ -18,6 +18,9 @@ import com.dcimgallery.raw.core.coil.PreviewCache
 import com.dcimgallery.raw.core.raw.DecodedCache
 import com.dcimgallery.raw.core.raw.PhotoOverwriteResult
 import com.dcimgallery.raw.core.collage.CollageExporter
+import com.dcimgallery.raw.core.frame.PhotoFrameCatalog
+import com.dcimgallery.raw.core.frame.PhotoFrameSelection
+import com.dcimgallery.raw.core.frame.hasEffect as hasFrameEffect
 import com.dcimgallery.raw.core.raw.RawDecodeRepository
 import com.dcimgallery.raw.core.raw.RawDecoder
 import com.dcimgallery.raw.core.saf.SafManager
@@ -324,6 +327,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val geometry: StateFlow<Map<String, PhotoGeometry>> = _geometry
     private val _filters = MutableStateFlow<Map<String, FilterSelection?>>(emptyMap())
     val filters = _filters.asStateFlow()
+    private val _frames = MutableStateFlow<Map<String, PhotoFrameSelection?>>(emptyMap())
+    val frames = _frames.asStateFlow()
     private val editStore = galleryApp.photoEdits
     private val _editWriteAuthorization = MutableStateFlow<EditWriteAuthorization?>(null)
     val editWriteAuthorization = _editWriteAuthorization.asStateFlow()
@@ -343,8 +348,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val undoEdits = ArrayDeque<PhotoEdits>()
     private val redoEdits = ArrayDeque<PhotoEdits>()
     private val filterStrengths = mutableMapOf<String, Int>()
-    // The session keeps recipes even after clearing or undoing the last selected filter.
+    // The session keeps recipes even after clearing or undoing the last selected filter/frame.
     private val editorUsedFilter: Boolean get() = filterStrengths.isNotEmpty()
+    private var editorUsedFrame = false
     private var continuousEdit = false
     private var recordedGesture = false
     private val _editHistory = MutableStateFlow(false to false)
@@ -363,6 +369,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         undoEdits.clear()
         redoEdits.clear()
         filterStrengths.clear()
+        editorUsedFrame = false
         editingGesture(false)
         publishEditHistory()
     }
@@ -385,6 +392,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         to.addLast(editSnapshot(uri))
         editingGesture(false)
         _geometry.update { it + (uri to snapshot.geometry) }
+        _frames.update { it + (uri to snapshot.frame) }
         replaceColorEdits(uri, snapshot)
         publishEditHistory()
     }
@@ -410,6 +418,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val snapshot = editSnapshot(uri)
                     editBaseline = uri to snapshot
                     rememberFilterStrength(snapshot.filter)
+                    editorUsedFrame = snapshot.frame.hasFrameEffect
                     selectedIndex.value = index
                     _editingUri.value = uri
                 }
@@ -441,6 +450,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _masks.update { it + (uri to baseline.masks) }
                         _geometry.update { it + (uri to baseline.geometry) }
                         _filters.update { it + (uri to baseline.filter) }
+                        _frames.update { it + (uri to baseline.frame) }
                         if (toneFull.value?.first == uri) toneFull.value = null
                         if (tonePreview.value?.first == uri) tonePreview.value = null
                         if (baseline.hasColorChanges) {
@@ -460,7 +470,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun needsEditorSaveChoice(): Boolean = !editorUsedFilter &&
+    fun needsEditorSaveChoice(): Boolean = !editorUsedFilter && !editorUsedFrame &&
         editBaseline?.let { (uri, _) -> editSnapshot(uri).hasVisibleChanges } == true
 
     private suspend fun commitEditorPhoto(
@@ -468,8 +478,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     ): Boolean {
         val uri = photo.uri
         editSaveMutex.withLock {
-            // Commit the session's editable adjustments even if its last filter was cleared.
-            if (!saveCopy && editorUsedFilter) {
+            // Commit the session's non-destructive recipe (filters / photo frames).
+            if (!saveCopy && (editorUsedFilter || editorUsedFrame || snapshot.frame.hasFrameEffect)) {
                 withContext(Dispatchers.IO) { editStore.save(uri, snapshot) }
                 renderToneFullDisplay(photo)
                 return true
@@ -514,6 +524,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _masks.update { it - uri }
                     _geometry.update { it - uri }
                     _filters.update { it - uri }
+                    _frames.update { it - uri }
                 }
                 toast.value = "原图已更新"
             }
@@ -542,7 +553,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onEditWriteResult(granted: Boolean) { editWriteConsent?.complete(granted) }
 
     private fun editSnapshot(uri: String) = PhotoEdits(_toneParams.value[uri] ?: ToneParams(),
-        _masks.value[uri].orEmpty(), _geometry.value[uri] ?: PhotoGeometry(), _filters.value[uri])
+        _masks.value[uri].orEmpty(), _geometry.value[uri] ?: PhotoGeometry(), _filters.value[uri],
+        _frames.value[uri])
     private val editClipboard = PhotoEditClipboard()
     val canPasteEdits = MutableStateFlow(false)
 
@@ -571,14 +583,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_editBusy.value || editSnapshot(uri) == PhotoEdits()) return
         recordEdit(uri)
         _geometry.update { it + (uri to PhotoGeometry()) }
+        _frames.update { it + (uri to null) }
         replaceColorEdits(uri, PhotoEdits())
     }
 
     private fun applyEdits(uri: String, edits: PhotoEdits) {
         if (_editBusy.value) return
         val previous = editSnapshot(uri)
-        if (previous.tone == edits.tone && previous.masks == edits.masks && previous.filter == edits.filter) return
+        if (previous.tone == edits.tone && previous.masks == edits.masks &&
+            previous.filter == edits.filter && previous.frame == edits.frame) return
         recordEdit(uri)
+        if (edits.frame.hasFrameEffect) editorUsedFrame = true
+        _frames.update { it + (uri to edits.frame) }
         replaceColorEdits(uri, edits)
         saveEdits(uri)
     }
@@ -635,6 +651,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         saveEdits(uri)
     }
 
+    fun setPhotoFrame(uri: String, selection: PhotoFrameSelection?) {
+        if (_editBusy.value) return
+        val normalized = selection?.takeIf { PhotoFrameCatalog[it.id] != null }?.normalized()
+        if (_frames.value[uri] == normalized) return
+        recordEdit(uri)
+        editorUsedFrame = true
+        _frames.update { it + (uri to normalized) }
+        saveEdits(uri)
+    }
+
     private fun saveEdits(uri: String, debounceMillis: Long = 250) {
         if (editBaseline?.first == uri) return
         pendingSaves.remove(uri)?.cancel()
@@ -661,13 +687,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _masks.update { if (uri in it) it else it + (uri to saved.masks) }
             _geometry.update { if (uri in it) it else it + (uri to saved.geometry) }
             _filters.update { if (uri in it) it else it + (uri to saved.filter) }
+            _frames.update { if (uri in it) it else it + (uri to saved.frame) }
             renderTonePreview(uri)
         }.also { loadingEdits[uri] = it }
     }
 
     /** 离开编辑页或应用进入后台时立即落盘，取消等待中的防抖。 */
     fun persistEdits() {
-        (_toneParams.value.keys + _masks.value.keys + _geometry.value.keys + _filters.value.keys)
+        (_toneParams.value.keys + _masks.value.keys + _geometry.value.keys + _filters.value.keys + _frames.value.keys)
             .forEach { saveEdits(it, 0) }
     }
 

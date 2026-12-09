@@ -41,6 +41,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -60,6 +61,7 @@ import com.dcimgallery.raw.core.coil.GalleryThumbnail
 import com.dcimgallery.raw.core.exif.ExifInfo
 import com.dcimgallery.raw.core.exif.ExifReader
 import com.dcimgallery.raw.core.exif.PhotoPlaceIndex
+import com.dcimgallery.raw.core.frame.PhotoFrameExif
 import com.dcimgallery.raw.core.raw.PhotoFormatProbe
 import com.dcimgallery.raw.core.raw.PhotoFileType
 import com.dcimgallery.raw.core.media.requiredMediaPermissions
@@ -262,6 +264,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val toneFull by viewModel.toneFull.collectAsState()
     val masks by viewModel.masks.collectAsState()
     val filters by viewModel.filters.collectAsState()
+    val frames by viewModel.frames.collectAsState()
     val filterPreviewSource by viewModel.filterPreviewSource.collectAsState()
     val geometry by viewModel.geometry.collectAsState()
     val editingUri by viewModel.editingUri.collectAsState()
@@ -514,6 +517,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                         toneFull = toneFull.takeUnless { showsRecentlyDeleted },
                         masks = if (showsRecentlyDeleted) emptyMap() else masks,
                         filters = if (showsRecentlyDeleted) emptyMap() else filters,
+                        frames = if (showsRecentlyDeleted) emptyMap() else frames,
                         geometry = if (showsRecentlyDeleted) emptyMap() else geometry,
                         canPasteEdits = canPasteEdits,
                         onCopyEdits = viewModel::copyEdits,
@@ -610,6 +614,20 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     onClose = { collagePhotos = null },
                 )
             }
+            val editingFrameExif by produceState<PhotoFrameExif?>(null, editingPhoto?.uri) {
+                val target = editingPhoto
+                value = if (target != null && !target.isVideo) {
+                    withContext(Dispatchers.IO) {
+                        PhotoFrameExif.readForPhoto(
+                            context = context,
+                            uriString = target.uri,
+                            takenAt = target.takenAt,
+                            sizeBytes = target.sizeBytes,
+                            lastModified = target.lastModified,
+                        )
+                    }
+                } else null
+            }
             if (editingPhoto != null && editingDecoded != null) PhotoEditorScreen(
                 photo = editingPhoto, decoded = editingDecoded,
                 frame = toneFull?.takeIf { it.first == editorUri }?.second
@@ -618,6 +636,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 layers = masks[editingPhoto.uri].orEmpty(),
                 geometry = geometry[editingPhoto.uri] ?: com.dcimgallery.raw.core.geometry.PhotoGeometry(),
                 filter = filters[editingPhoto.uri],
+                photoFrame = frames[editingPhoto.uri],
+                photoExif = editingFrameExif,
                 filterSource = filterPreviewSource?.takeIf { it.first == editorUri }?.second,
                 busy = editBusy,
                 onTone = { viewModel.setTone(editingPhoto.uri, it) },
@@ -625,6 +645,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 onGeometry = { viewModel.setGeometry(editingPhoto.uri, it) },
                 onSelectFilter = { viewModel.selectFilter(editingPhoto.uri, it) },
                 onFilterStrength = { id, strength -> viewModel.setFilterStrength(editingPhoto.uri, id, strength) },
+                onPhotoFrame = { viewModel.setPhotoFrame(editingPhoto.uri, it) },
                 onFinish = { save ->
                     if (save && viewModel.needsEditorSaveChoice()) showSaveOptions = true
                     else viewModel.finishEditing(save)
