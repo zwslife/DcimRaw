@@ -375,56 +375,91 @@ object PhotoFrameRenderer {
                 if (captionMode != PhotoFrameCaptionMode.HIDDEN) {
                     val bandY = m.photoBottom
                     val bandH = H - bandY
-                    val cy = bandY + bandH * 0.5f
                     val padX = px
-                    val mainSize = max(7.5f, min(bandH * 0.27f, s * 0.044f))
+                    val mainSize = max(7.5f, min(bandH * 0.22f, s * 0.038f))
                     val subSize = max(6f, mainSize * 0.72f)
 
                     if (captionMode == PhotoFrameCaptionMode.FULL && hasExif) {
-                        val dotR = mainSize * 0.26f
-                        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = exif.accentDotColor }
-                        canvas.drawCircle(padX + dotR, cy - subSize * 0.56f, dotR, dotPaint)
+                        val gap = max(s * 0.022f, mainSize * 0.65f)
+                        val rightMaxW = (pw * 0.46f).coerceAtLeast(12f)
+                        val rightExifPaint = textPaint(0xFF1D1F24.toInt(), mainSize * 0.86f, Typeface.MONOSPACE, bold = true, align = Paint.Align.RIGHT)
+                        val rightDatePaint = textPaint(0xFF8B8F99.toInt(), subSize * 0.90f, Typeface.SANS_SERIF, align = Paint.Align.RIGHT)
+                        fitTextWidth(rightExifPaint, exifLine, rightMaxW)
+                        fitTextWidth(rightDatePaint, exif.dateLine, rightMaxW)
+
+                        val hasRight = exifLine.isNotBlank() || exif.dateLine.isNotBlank()
+                        val rightW = if (hasRight) {
+                            max(
+                                if (exifLine.isNotBlank()) rightExifPaint.measureText(exifLine) else 0f,
+                                if (exif.dateLine.isNotBlank()) rightDatePaint.measureText(exif.dateLine) else 0f,
+                            )
+                        } else 0f
+
+                        val dotR = mainSize * 0.25f
+                        val leftStart = padX + dotR * 2f + mainSize * 0.38f
+                        val divX = W - padX - rightW - gap
+                        val maxLeftW = if (hasRight) {
+                            (divX - gap - leftStart).coerceAtLeast(pw * 0.20f)
+                        } else {
+                            (W - padX - leftStart).coerceAtLeast(pw * 0.40f)
+                        }
 
                         val camPaint = textPaint(0xFF141518.toInt(), mainSize, Typeface.SANS_SERIF, bold = true, align = Paint.Align.LEFT)
                         val camText = exif.camera.ifBlank { "PHOTOGRAPHY" }
-                        val leftStart = padX + dotR * 2f + mainSize * 0.42f
-                        val rightExifPaint = textPaint(0xFF1D1F24.toInt(), mainSize * 0.88f, Typeface.MONOSPACE, bold = true, align = Paint.Align.RIGHT)
-                        val rightDatePaint = textPaint(0xFF8B8F99.toInt(), subSize * 0.94f, Typeface.SANS_SERIF, align = Paint.Align.RIGHT)
-
-                        val rightW = max(rightDatePaint.measureText(exif.dateLine), rightExifPaint.measureText(exifLine))
-                        val divX = W - padX - rightW - mainSize * 0.85f
-                        val maxLeftW = (divX - leftStart - mainSize * 0.6f).coerceAtLeast(pw * 0.28f)
                         fitTextWidth(camPaint, camText, maxLeftW)
-                        drawTextCenteredY(canvas, camText, leftStart, cy - subSize * 0.55f, camPaint)
 
-                        if (exif.lens.isNotBlank()) {
-                            val lensPaint = textPaint(0xFF7A7E87.toInt(), subSize, Typeface.SANS_SERIF, align = Paint.Align.LEFT)
-                            fitTextWidth(lensPaint, exif.lens, maxLeftW)
-                            drawTextCenteredY(canvas, exif.lens, leftStart, cy + subSize * 0.85f, lensPaint)
-                        }
+                        val lensPaint = textPaint(0xFF7A7E87.toInt(), subSize, Typeface.SANS_SERIF, align = Paint.Align.LEFT)
+                        val lensText = exif.lens
+                        if (lensText.isNotBlank()) fitTextWidth(lensPaint, lensText, maxLeftW)
 
-                        if (exifLine.isNotBlank()) {
-                            drawTextCenteredY(canvas, exifLine, W - padX, cy - subSize * 0.55f, rightExifPaint)
-                        }
-                        if (exif.dateLine.isNotBlank()) {
-                            drawTextCenteredY(canvas, exif.dateLine, W - padX, cy + subSize * 0.85f, rightDatePaint)
-                        }
+                        val (camCy, _) = drawTwoLinesInBand(
+                            canvas = canvas,
+                            bandTop = bandY,
+                            bandHeight = bandH,
+                            x = leftStart,
+                            line1 = camText,
+                            paint1 = camPaint,
+                            line2 = lensText,
+                            paint2 = lensPaint,
+                        )
+                        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = exif.accentDotColor }
+                        canvas.drawCircle(padX + dotR, camCy, dotR, dotPaint)
 
-                        if (divX > padX + pw * 0.40f && (exifLine.isNotBlank() || exif.dateLine.isNotBlank())) {
+                        if (hasRight) {
+                            drawTwoLinesInBand(
+                                canvas = canvas,
+                                bandTop = bandY,
+                                bandHeight = bandH,
+                                x = W - padX,
+                                line1 = exifLine.ifBlank { exif.dateLine },
+                                paint1 = if (exifLine.isNotBlank()) rightExifPaint else rightDatePaint,
+                                line2 = if (exifLine.isNotBlank()) exif.dateLine else "",
+                                paint2 = rightDatePaint,
+                            )
+                            val divHalf = min(bandH * 0.26f, mainSize * 0.95f)
+                            val bandCy = bandY + bandH * 0.5f
                             val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 color = 0x29141518
                                 strokeWidth = max(0.8f, s * 0.0022f)
                             }
-                            canvas.drawLine(divX, cy - mainSize * 0.95f, divX, cy + mainSize * 0.95f, divPaint)
+                            canvas.drawLine(divX, bandCy - divHalf, divX, bandCy + divHalf, divPaint)
                         }
                     } else {
                         val titlePaint = textPaint(0xFF18191D.toInt(), mainSize * 0.92f, Typeface.SERIF, bold = true, align = Paint.Align.CENTER)
                         val title = if (hasExif && exif.camera.isNotBlank()) exif.camera else "ARCHIVE PRINT"
                         fitTextWidth(titlePaint, title, pw * 0.9f)
-                        drawTextCenteredY(canvas, title, W * 0.5f, cy - subSize * 0.42f, titlePaint)
-
-                        val datePaint = textPaint(0xFF8A8E96.toInt(), subSize * 0.92f, Typeface.MONOSPACE, align = Paint.Align.CENTER)
-                        drawTextCenteredY(canvas, exif.dateLine, W * 0.5f, cy + subSize * 0.85f, datePaint)
+                        val datePaint = textPaint(0xFF8A8E96.toInt(), subSize * 0.90f, Typeface.MONOSPACE, align = Paint.Align.CENTER)
+                        fitTextWidth(datePaint, exif.dateLine, pw * 0.9f)
+                        drawTwoLinesInBand(
+                            canvas = canvas,
+                            bandTop = bandY,
+                            bandHeight = bandH,
+                            x = W * 0.5f,
+                            line1 = title,
+                            paint1 = titlePaint,
+                            line2 = exif.dateLine,
+                            paint2 = datePaint,
+                        )
                     }
                 }
             }
@@ -434,29 +469,39 @@ object PhotoFrameRenderer {
                 if (captionMode != PhotoFrameCaptionMode.HIDDEN) {
                     val bandY = m.photoBottom
                     val bandH = H - bandY
-                    val cy = bandY + bandH * 0.52f
-                    val mainSize = max(7.2f, min(bandH * 0.24f, s * 0.040f))
-                    val subSize = max(5.8f, mainSize * 0.76f)
+                    val mainSize = max(7.2f, min(bandH * 0.22f, s * 0.036f))
+                    val subSize = max(5.8f, mainSize * 0.72f)
 
                     val headPaint = textPaint(0xFFDFC48A.toInt(), mainSize, Typeface.SERIF, bold = true, align = Paint.Align.CENTER).apply {
-                        letterSpacing = 0.14f
+                        letterSpacing = 0.12f
                     }
                     val headText = if (hasExif && exif.camera.isNotBlank()) exif.camera else "DARKROOM EDITION"
-                    fitTextWidth(headPaint, headText, pw * 0.9f)
-                    val hasSub = (captionMode == PhotoFrameCaptionMode.FULL && hasExif && exifLine.isNotBlank()) || !hasExif
-                    drawTextCenteredY(canvas, headText, W * 0.5f, cy - if (hasSub) subSize * 0.65f else 0f, headPaint)
+                    fitTextWidth(headPaint, headText, pw * 0.90f)
 
-                    if (captionMode == PhotoFrameCaptionMode.FULL && hasExif) {
-                        val line = listOf(exifLine, exif.shortDate).filter { it.isNotBlank() }.joinToString("  ·  ")
-                        if (line.isNotBlank()) {
-                            val subPaint = textPaint(0x9EEBEEF4.toInt(), subSize, Typeface.MONOSPACE, align = Paint.Align.CENTER)
-                            fitTextWidth(subPaint, line, pw * 0.94f)
-                            drawTextCenteredY(canvas, line, W * 0.5f, cy + subSize * 0.85f, subPaint)
-                        }
-                    } else if (!hasExif && exif.dateLine.isNotBlank()) {
-                        val subPaint = textPaint(0x7AEBEEF4, subSize, Typeface.MONOSPACE, align = Paint.Align.CENTER)
-                        drawTextCenteredY(canvas, exif.dateLine, W * 0.5f, cy + subSize * 0.9f, subPaint)
+                    val subText = when {
+                        captionMode == PhotoFrameCaptionMode.FULL && hasExif ->
+                            listOf(exifLine, exif.shortDate).filter { it.isNotBlank() }.joinToString("  ·  ")
+                        !hasExif -> exif.dateLine
+                        else -> ""
                     }
+                    val subPaint = textPaint(
+                        if (hasExif) 0x9EEBEEF4.toInt() else 0x7AEBEEF4,
+                        subSize,
+                        Typeface.MONOSPACE,
+                        align = Paint.Align.CENTER,
+                    )
+                    if (subText.isNotBlank()) fitTextWidth(subPaint, subText, pw * 0.92f)
+
+                    drawTwoLinesInBand(
+                        canvas = canvas,
+                        bandTop = bandY,
+                        bandHeight = bandH,
+                        x = W * 0.5f,
+                        line1 = headText,
+                        paint1 = headPaint,
+                        line2 = subText,
+                        paint2 = subPaint,
+                    )
                 }
             }
 
@@ -471,24 +516,36 @@ object PhotoFrameRenderer {
                 if (captionMode != PhotoFrameCaptionMode.HIDDEN) {
                     val bandY = m.photoBottom
                     val bandH = H - bandY
-                    val cy = bandY + bandH * 0.54f
-                    val mainSize = max(7.2f, min(bandH * 0.23f, s * 0.039f))
-                    val subSize = max(5.8f, mainSize * 0.78f)
+                    val mainSize = max(7.2f, min(bandH * 0.21f, s * 0.036f))
+                    val subSize = max(5.8f, mainSize * 0.74f)
 
                     val headPaint = textPaint(0xF0FFFFFF.toInt(), mainSize, Typeface.SANS_SERIF, bold = true, align = Paint.Align.CENTER)
                     val headText = if (hasExif && exif.camera.isNotBlank()) exif.camera else "AMBIENT GALLERY"
-                    fitTextWidth(headPaint, headText, pw * 0.92f)
-                    val hasSub = (captionMode == PhotoFrameCaptionMode.FULL && hasExif && exifLine.isNotBlank()) || !hasExif
-                    drawTextCenteredY(canvas, headText, W * 0.5f, cy - if (hasSub) subSize * 0.62f else 0f, headPaint)
+                    fitTextWidth(headPaint, headText, pw * 0.90f)
 
-                    if (captionMode == PhotoFrameCaptionMode.FULL && hasExif && exifLine.isNotBlank()) {
-                        val subPaint = textPaint(0xB8FFFFFF.toInt(), subSize, Typeface.MONOSPACE, align = Paint.Align.CENTER)
-                        fitTextWidth(subPaint, exifLine, pw * 0.94f)
-                        drawTextCenteredY(canvas, exifLine, W * 0.5f, cy + subSize * 0.85f, subPaint)
-                    } else if (!hasExif && exif.dateLine.isNotBlank()) {
-                        val subPaint = textPaint(0xA6FFFFFF.toInt(), subSize, Typeface.MONOSPACE, align = Paint.Align.CENTER)
-                        drawTextCenteredY(canvas, exif.dateLine, W * 0.5f, cy + subSize * 0.85f, subPaint)
+                    val subText = when {
+                        captionMode == PhotoFrameCaptionMode.FULL && hasExif -> exifLine
+                        !hasExif -> exif.dateLine
+                        else -> ""
                     }
+                    val subPaint = textPaint(
+                        if (hasExif) 0xB8FFFFFF.toInt() else 0xA6FFFFFF.toInt(),
+                        subSize,
+                        Typeface.MONOSPACE,
+                        align = Paint.Align.CENTER,
+                    )
+                    if (subText.isNotBlank()) fitTextWidth(subPaint, subText, pw * 0.92f)
+
+                    drawTwoLinesInBand(
+                        canvas = canvas,
+                        bandTop = bandY,
+                        bandHeight = bandH,
+                        x = W * 0.5f,
+                        line1 = headText,
+                        paint1 = headPaint,
+                        line2 = subText,
+                        paint2 = subPaint,
+                    )
                 }
             }
 
@@ -497,8 +554,9 @@ object PhotoFrameRenderer {
                 drawHairlineRect(canvas, m.photoRect, 0x17141414, max(0.7f, s * 0.0018f))
                 if (captionMode != PhotoFrameCaptionMode.HIDDEN) {
                     val platePad = max(4f, s * 0.036f)
-                    val fs = max(6f, s * 0.024f)
-                    val ty = m.photoBottom + platePad + (H - m.photoBottom - platePad) * 0.45f
+                    val availH = (H - m.photoBottom - platePad).coerceAtLeast(8f)
+                    val fs = max(6f, min(availH * 0.34f, s * 0.024f))
+                    val ty = m.photoBottom + platePad + availH * 0.48f
                     val leftLabel = if (hasExif && exif.camera.isNotBlank()) exif.camera else "FINE ART PRINT"
                     val rightLabel = if (hasExif && (exif.focal.isNotBlank() || exif.aperture.isNotBlank())) {
                         listOf(exif.focal, exif.aperture).filter { it.isNotBlank() }.joinToString(" ")
@@ -507,7 +565,8 @@ object PhotoFrameRenderer {
                     }
                     val leftPaint = textPaint(0xFF7E7A72.toInt(), fs, Typeface.MONOSPACE, align = Paint.Align.LEFT)
                     val rightPaint = textPaint(0xFF7E7A72.toInt(), fs, Typeface.MONOSPACE, align = Paint.Align.RIGHT)
-                    fitTextWidth(leftPaint, leftLabel, pw * 0.62f)
+                    fitTextWidth(leftPaint, leftLabel, pw * 0.56f)
+                    fitTextWidth(rightPaint, rightLabel, pw * 0.38f)
                     drawTextCenteredY(canvas, leftLabel, px, ty, leftPaint)
                     drawTextCenteredY(canvas, rightLabel, m.photoRight, ty, rightPaint)
                 }
@@ -517,17 +576,20 @@ object PhotoFrameRenderer {
                 if (captionMode != PhotoFrameCaptionMode.HIDDEN) {
                     val padX = px
                     val topH = py
-                    val cyTop = topH * 0.54f
-                    val fsTop = max(6.4f, min(topH * 0.28f, s * 0.032f))
-                    val mastPaint = textPaint(0xFF24221F.toInt(), fsTop, Typeface.SERIF, bold = true, align = Paint.Align.LEFT).apply {
-                        letterSpacing = 0.08f
-                    }
-                    drawTextCenteredY(canvas, "ISSUE  ·  ARCHIVE", padX, cyTop, mastPaint)
-
-                    val dateTopPaint = textPaint(0xFF787166.toInt(), fsTop * 0.82f, Typeface.MONOSPACE, bold = true, align = Paint.Align.RIGHT)
-                    drawTextCenteredY(canvas, exif.shortDate.uppercase(), W - padX, cyTop, dateTopPaint)
-
                     val topRuleY = py - max(4f, s * 0.02f)
+                    val cyTop = topRuleY * 0.52f
+                    val fsTop = max(6.4f, min(topRuleY * 0.34f, s * 0.030f))
+                    val mastPaint = textPaint(0xFF24221F.toInt(), fsTop, Typeface.SERIF, bold = true, align = Paint.Align.LEFT).apply {
+                        letterSpacing = 0.06f
+                    }
+                    val dateTopPaint = textPaint(0xFF787166.toInt(), fsTop * 0.82f, Typeface.MONOSPACE, bold = true, align = Paint.Align.RIGHT)
+                    val mastText = "ISSUE  ·  ARCHIVE"
+                    val topDateText = exif.shortDate.uppercase()
+                    fitTextWidth(mastPaint, mastText, pw * 0.54f)
+                    fitTextWidth(dateTopPaint, topDateText, pw * 0.40f)
+                    drawTextCenteredY(canvas, mastText, padX, cyTop, mastPaint)
+                    drawTextCenteredY(canvas, topDateText, W - padX, cyTop, dateTopPaint)
+
                     val topRulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = 0x3D24221F
                         strokeWidth = max(0.8f, s * 0.0022f)
@@ -535,7 +597,6 @@ object PhotoFrameRenderer {
                     canvas.drawLine(padX, topRuleY, W - padX, topRuleY, topRulePaint)
 
                     val bandY = m.photoBottom
-                    val bandH = H - bandY
                     val botRuleY = bandY + max(4f, s * 0.02f)
                     val botRulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = 0x2E24221F
@@ -543,19 +604,21 @@ object PhotoFrameRenderer {
                     }
                     canvas.drawLine(padX, botRuleY, W - padX, botRuleY, botRulePaint)
 
-                    val cyBot = botRuleY + (H - botRuleY) * 0.48f
-                    val fsMain = max(6.6f, min(bandH * 0.26f, s * 0.033f))
-                    val fsSub = max(5.6f, fsMain * 0.8f)
+                    val botAvailH = (H - botRuleY).coerceAtLeast(8f)
+                    val cyBot = botRuleY + botAvailH * 0.48f
+                    val fsMain = max(6.6f, min(botAvailH * 0.32f, s * 0.031f))
+                    val fsSub = max(5.6f, fsMain * 0.78f)
 
+                    val showRightExif = captionMode == PhotoFrameCaptionMode.FULL && hasExif && exifLine.isNotBlank()
                     val leftText = if (hasExif && exif.camera.isNotBlank()) "Shot on ${exif.camera}" else "Quiet Light & Moments"
                     val leftPaint = textPaint(0xFF2B2824.toInt(), fsMain, Typeface.SERIF, italic = true, align = Paint.Align.LEFT)
-                    val maxLeftW = if (captionMode == PhotoFrameCaptionMode.FULL && exifLine.isNotBlank()) pw * 0.52f else pw * 0.92f
+                    val maxLeftW = if (showRightExif) pw * 0.48f else pw * 0.92f
                     fitTextWidth(leftPaint, leftText, maxLeftW)
                     drawTextCenteredY(canvas, leftText, padX, cyBot, leftPaint)
 
-                    if (captionMode == PhotoFrameCaptionMode.FULL && hasExif && exifLine.isNotBlank()) {
+                    if (showRightExif) {
                         val rightPaint = textPaint(0xFF6E685E.toInt(), fsSub, Typeface.MONOSPACE, align = Paint.Align.RIGHT)
-                        fitTextWidth(rightPaint, exifLine, pw * 0.45f)
+                        fitTextWidth(rightPaint, exifLine, pw * 0.46f)
                         drawTextCenteredY(canvas, exifLine, W - padX, cyBot, rightPaint)
                     }
                 }
@@ -566,22 +629,30 @@ object PhotoFrameRenderer {
                 if (captionMode != PhotoFrameCaptionMode.HIDDEN) {
                     val bandY = m.photoBottom
                     val bandH = H - bandY
-                    val cy = bandY + bandH * 0.52f
-                    val fsMain = max(6.6f, min(bandH * 0.27f, s * 0.034f))
-                    val fsSub = max(5.6f, fsMain * 0.78f)
+                    val fsMain = max(6.6f, min(bandH * 0.24f, s * 0.032f))
+                    val fsSub = max(5.6f, fsMain * 0.74f)
 
                     if (captionMode == PhotoFrameCaptionMode.FULL && hasExif) {
                         val headPaint = textPaint(0xE6F6EFE0.toInt(), fsMain, Typeface.SERIF, align = Paint.Align.CENTER).apply {
                             letterSpacing = 0.08f
                         }
                         val title = exif.camera.ifBlank { "CINEMA STILL" }
-                        fitTextWidth(headPaint, title, pw * 0.9f)
-                        drawTextCenteredY(canvas, title, W * 0.5f, cy - fsSub * 0.58f, headPaint)
+                        fitTextWidth(headPaint, title, pw * 0.90f)
 
                         val subPaint = textPaint(0x80F6EFE0.toInt(), fsSub, Typeface.MONOSPACE, align = Paint.Align.CENTER)
                         val sub = exifLine.ifBlank { exif.dateLine }
                         fitTextWidth(subPaint, sub, pw * 0.92f)
-                        drawTextCenteredY(canvas, sub, W * 0.5f, cy + fsSub * 0.85f, subPaint)
+
+                        drawTwoLinesInBand(
+                            canvas = canvas,
+                            bandTop = bandY,
+                            bandHeight = bandH,
+                            x = W * 0.5f,
+                            line1 = title,
+                            paint1 = headPaint,
+                            line2 = sub,
+                            paint2 = subPaint,
+                        )
                     } else {
                         val monoPaint = textPaint(0xC7F6EFE0.toInt(), fsMain * 0.92f, Typeface.MONOSPACE, align = Paint.Align.CENTER)
                         val line = if (hasExif && exif.focal.isNotBlank()) {
@@ -589,8 +660,8 @@ object PhotoFrameRenderer {
                         } else {
                             exif.dateLine
                         }
-                        fitTextWidth(monoPaint, line, pw * 0.9f)
-                        drawTextCenteredY(canvas, line, W * 0.5f, cy, monoPaint)
+                        fitTextWidth(monoPaint, line, pw * 0.90f)
+                        drawTextCenteredY(canvas, line, W * 0.5f, bandY + bandH * 0.5f, monoPaint)
                     }
                 }
             }
@@ -601,12 +672,11 @@ object PhotoFrameRenderer {
                 if (captionMode != PhotoFrameCaptionMode.HIDDEN) {
                     val bandY = m.photoBottom
                     val bandH = H - bandY
-                    val cy = bandY + bandH * 0.52f
-                    val mainSize = max(7.8f, min(bandH * 0.22f, s * 0.044f))
-                    val subSize = max(5.8f, mainSize * 0.68f)
+                    val mainSize = max(7.8f, min(bandH * 0.21f, s * 0.040f))
+                    val subSize = max(5.8f, mainSize * 0.66f)
 
                     val datePaint = textPaint(0xFF3A352E.toInt(), mainSize, Typeface.SERIF, italic = true, align = Paint.Align.CENTER)
-                    drawTextCenteredY(canvas, exif.shortDate, W * 0.5f, cy - subSize * 0.35f, datePaint)
+                    fitTextWidth(datePaint, exif.shortDate, pw * 0.90f)
 
                     val sub = if (hasExif) {
                         listOf(exif.focal, exif.aperture, exif.iso).filter { it.isNotBlank() }.joinToString(" · ")
@@ -615,8 +685,18 @@ object PhotoFrameRenderer {
                         "INSTANT FILM 600"
                     }
                     val subPaint = textPaint(0xFF8B8377.toInt(), subSize, Typeface.MONOSPACE, align = Paint.Align.CENTER)
-                    fitTextWidth(subPaint, sub, pw * 0.9f)
-                    drawTextCenteredY(canvas, sub, W * 0.5f, cy + subSize * 1.05f, subPaint)
+                    fitTextWidth(subPaint, sub, pw * 0.90f)
+
+                    drawTwoLinesInBand(
+                        canvas = canvas,
+                        bandTop = bandY,
+                        bandHeight = bandH,
+                        x = W * 0.5f,
+                        line1 = exif.shortDate,
+                        paint1 = datePaint,
+                        line2 = sub,
+                        paint2 = subPaint,
+                    )
                 }
             }
 
@@ -632,10 +712,10 @@ object PhotoFrameRenderer {
                 val holePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x38F4F2EB }
                 if (m.horizontalTrack) {
                     val holeW = s * 0.056f
-                    val holeH = s * 0.040f
+                    val holeH = s * 0.036f
                     val holeR = holeH * 0.22f
-                    val topY = (py - holeH) * 0.54f
-                    val botY = m.photoBottom + (H - m.photoBottom - holeH) * 0.46f
+                    val topY = py * 0.52f
+                    val botY = m.photoBottom + (H - m.photoBottom - holeH) * 0.26f
                     val count = max(6, (W / (holeW * 2.15f)).roundToInt())
                     val margin = s * 0.04f
                     val step = if (count <= 1) 0f else (W - margin * 2f - holeW) / (count - 1)
@@ -645,15 +725,20 @@ object PhotoFrameRenderer {
                         canvas.drawRoundRect(hx, botY, hx + holeW, botY + holeH, holeR, holeR, holePaint)
                     }
                     if (captionMode != PhotoFrameCaptionMode.HIDDEN) {
-                        val fs = max(6.4f, s * 0.027f)
+                        val topStripH = topY.coerceAtLeast(6f)
+                        val fs = max(6.0f, min(topStripH * 0.56f, s * 0.025f))
                         val leftPaint = textPaint(0xFFEB9E4C.toInt(), fs, Typeface.MONOSPACE, bold = true, align = Paint.Align.LEFT)
                         val rightPaint = textPaint(0xFFEB9E4C.toInt(), fs, Typeface.MONOSPACE, bold = true, align = Paint.Align.RIGHT)
+                        val usableW = (W - margin * 2f).coerceAtLeast(20f)
                         val filmStock = if (hasExif && exif.iso.isNotBlank()) "PORTRA · ${exif.iso}" else "KODAK PORTRA 400"
-                        drawTextCenteredY(canvas, filmStock, margin, py * 0.2f, leftPaint)
-                        drawTextCenteredY(canvas, "▸ 24A", W - margin, py * 0.2f, rightPaint)
-                        val botTextY = H - (H - m.photoBottom) * 0.18f
-                        drawTextCenteredY(canvas, exif.filmDate, margin, botTextY, leftPaint)
+                        fitTextWidth(leftPaint, filmStock, usableW * 0.58f)
+                        drawTextCenteredY(canvas, filmStock, margin, topStripH * 0.52f, leftPaint)
+                        drawTextCenteredY(canvas, "▸ 24A", W - margin, topStripH * 0.52f, rightPaint)
+
+                        val botTextY = botY + holeH + (H - (botY + holeH)) * 0.52f
                         val rightSpec = if (hasExif) listOf(exif.focal, exif.aperture).filter { it.isNotBlank() }.joinToString("  ").ifBlank { "35MM CINE" } else "35MM CINE"
+                        fitTextWidth(rightPaint, rightSpec, usableW * 0.48f)
+                        drawTextCenteredY(canvas, exif.filmDate, margin, botTextY, leftPaint)
                         drawTextCenteredY(canvas, rightSpec, W - margin, botTextY, rightPaint)
                     }
                 } else {
@@ -672,10 +757,12 @@ object PhotoFrameRenderer {
                     if (captionMode != PhotoFrameCaptionMode.HIDDEN) {
                         val bandY = m.photoBottom
                         val bandH = H - bandY
-                        val fs = max(6.4f, min(bandH * 0.42f, s * 0.032f))
+                        val fs = max(6.2f, min(bandH * 0.36f, s * 0.029f))
                         val leftPaint = textPaint(0xFFEB9E4C.toInt(), fs, Typeface.MONOSPACE, bold = true, align = Paint.Align.LEFT)
                         val rightPaint = textPaint(0xFFEB9E4C.toInt(), fs, Typeface.MONOSPACE, bold = true, align = Paint.Align.RIGHT)
                         val filmStock = if (hasExif && exif.iso.isNotBlank()) "PORTRA · ${exif.iso} · 24A" else "PORTRA 400 · 24A"
+                        fitTextWidth(leftPaint, filmStock, pw * 0.62f)
+                        fitTextWidth(rightPaint, exif.filmDate, pw * 0.32f)
                         drawTextCenteredY(canvas, filmStock, px, bandY + bandH * 0.52f, leftPaint)
                         drawTextCenteredY(canvas, exif.filmDate, m.photoRight, bandY + bandH * 0.52f, rightPaint)
                     }
@@ -688,16 +775,19 @@ object PhotoFrameRenderer {
                     val bandY = m.photoBottom
                     val bandH = H - bandY
                     val cy = bandY + bandH * 0.48f
-                    val fs = max(7f, min(bandH * 0.28f, s * 0.036f))
-                    val captionPaint = textPaint(0xFF5B5041.toInt(), fs, Typeface.SERIF, align = Paint.Align.CENTER)
+                    val fs = max(7f, min(bandH * 0.26f, s * 0.034f))
+                    val captionPaint = textPaint(0xFF5B5041.toInt(), fs, Typeface.SERIF, align = Paint.Align.LEFT)
                     val dateOnly = exif.dateLine.substringBefore(" · ")
                     val text = "$dateOnly  ·  拾 光 集"
+                    val seal = max(8.5f, fs * 1.15f)
+                    val sealGap = fs * 0.35f
+                    fitTextWidth(captionPaint, text, (pw * 0.86f - seal - sealGap).coerceAtLeast(24f))
                     val textW = captionPaint.measureText(text)
-                    val textCx = W * 0.5f - fs * 0.6f
-                    drawTextCenteredY(canvas, text, textCx, cy, captionPaint)
+                    val totalW = textW + sealGap + seal
+                    val startX = (W - totalW) * 0.5f
+                    drawTextCenteredY(canvas, text, startX, cy, captionPaint)
 
-                    val seal = max(8.5f, fs * 1.18f)
-                    val sx = textCx + textW * 0.5f + fs * 0.3f
+                    val sx = startX + textW + sealGap
                     val sy = cy - seal * 0.5f
                     val sealBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB8332A.toInt() }
                     canvas.drawRoundRect(sx, sy, sx + seal, sy + seal, seal * 0.14f, seal * 0.14f, sealBg)
@@ -712,10 +802,10 @@ object PhotoFrameRenderer {
                     val bandY = m.photoBottom + trim
                     val bandH = H - bandY
                     val cy = bandY + bandH * 0.5f
-                    val fs = max(7f, min(bandH * 0.27f, s * 0.036f))
+                    val fs = max(7f, min(bandH * 0.26f, s * 0.034f))
                     val paint = textPaint(0xFF5D5242.toInt(), fs, Typeface.SERIF, italic = true, align = Paint.Align.CENTER)
                     val text = "Atelier Journal  ·  ${exif.shortDate}"
-                    fitTextWidth(paint, text, pw * 0.92f)
+                    fitTextWidth(paint, text, pw * 0.90f)
                     drawTextCenteredY(canvas, text, W * 0.5f, cy, paint)
                 }
             }
@@ -902,5 +992,67 @@ object PhotoFrameRenderer {
         if (text.isEmpty()) return
         val baseline = cy - (paint.descent() + paint.ascent()) * 0.5f
         canvas.drawText(text, x, baseline, paint)
+    }
+
+    /**
+     * Draws one or two vertically stacked text lines centered inside [bandTop, bandTop + bandHeight]
+     * using real [Paint.FontMetrics] so glyphs never touch or overlap vertically at any DPI or widthScale.
+     * Returns `(line1CenterY, line2CenterY)`.
+     */
+    private fun drawTwoLinesInBand(
+        canvas: Canvas,
+        bandTop: Float,
+        bandHeight: Float,
+        x: Float,
+        line1: String,
+        paint1: Paint,
+        line2: String,
+        paint2: Paint,
+    ): Pair<Float, Float> {
+        val bandCy = bandTop + bandHeight * 0.5f
+        if (line1.isBlank() && line2.isBlank()) return bandCy to bandCy
+        if (line2.isBlank()) {
+            val fm1 = paint1.fontMetrics
+            val h1 = (fm1.descent - fm1.ascent).coerceAtLeast(1f)
+            if (h1 > bandHeight * 0.72f) {
+                paint1.textSize = (paint1.textSize * (bandHeight * 0.72f / h1)).coerceAtLeast(4f)
+            }
+            drawTextCenteredY(canvas, line1, x, bandCy, paint1)
+            return bandCy to bandCy
+        }
+        if (line1.isBlank()) {
+            val fm2 = paint2.fontMetrics
+            val h2 = (fm2.descent - fm2.ascent).coerceAtLeast(1f)
+            if (h2 > bandHeight * 0.72f) {
+                paint2.textSize = (paint2.textSize * (bandHeight * 0.72f / h2)).coerceAtLeast(4f)
+            }
+            drawTextCenteredY(canvas, line2, x, bandCy, paint2)
+            return bandCy to bandCy
+        }
+
+        var fm1 = paint1.fontMetrics
+        var fm2 = paint2.fontMetrics
+        var h1 = (fm1.descent - fm1.ascent).coerceAtLeast(1f)
+        var h2 = (fm2.descent - fm2.ascent).coerceAtLeast(1f)
+        var gap = max(bandHeight * 0.10f, h1 * 0.28f)
+        val total = h1 + gap + h2
+        val maxTotal = (bandHeight * 0.80f).coerceAtLeast(8f)
+        if (total > maxTotal) {
+            val scale = maxTotal / total
+            paint1.textSize = (paint1.textSize * scale).coerceAtLeast(4f)
+            paint2.textSize = (paint2.textSize * scale).coerceAtLeast(4f)
+            fm1 = paint1.fontMetrics
+            fm2 = paint2.fontMetrics
+            h1 = (fm1.descent - fm1.ascent).coerceAtLeast(1f)
+            h2 = (fm2.descent - fm2.ascent).coerceAtLeast(1f)
+            gap = max(bandHeight * 0.08f, h1 * 0.24f)
+        }
+        val finalTotal = h1 + gap + h2
+        val startY = bandTop + (bandHeight - finalTotal) * 0.5f
+        val baseline1 = startY - fm1.ascent
+        val baseline2 = startY + h1 + gap - fm2.ascent
+        canvas.drawText(line1, x, baseline1, paint1)
+        canvas.drawText(line2, x, baseline2, paint2)
+        return (startY + h1 * 0.5f) to (startY + h1 + gap + h2 * 0.5f)
     }
 }
