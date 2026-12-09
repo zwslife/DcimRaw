@@ -4,48 +4,27 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Rounded viewfinder brackets -->
+    <!-- Tilted back photo card edge -->
     <path
         android:fillColor="@android:color/transparent"
         android:strokeColor="#FFFFFFFF"
         android:strokeWidth="3.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M31,40 V35 Q31,31 35,31 H40" />
+        android:pathData="M34,66 L29,48 Q28,43 33,41 L64,33 Q69,32 70,37 L71,40" />
+    <!-- Front landscape photo card -->
     <path
         android:fillColor="@android:color/transparent"
         android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="3.2"
+        android:strokeWidth="3.5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M68,31 H73 Q77,31 77,35 V40" />
-    <path
-        android:fillColor="@android:color/transparent"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M31,68 V73 Q31,77 35,77 H40" />
-    <path
-        android:fillColor="@android:color/transparent"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M68,77 H73 Q77,77 77,73 V68" />
-    <!-- Center landscape photo card -->
-    <path
-        android:fillColor="@android:color/transparent"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M41,40 H67 Q72,40 72,45 V63 Q72,68 67,68 H41 Q36,68 36,63 V45 Q36,40 41,40 Z" />
+        android:pathData="M42,41 H71 Q77,41 77,47 V67 Q77,73 71,73 H42 Q36,73 36,67 V47 Q36,41 42,41 Z" />
     <!-- Sun & mountains inside card -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M62,48.5 A3.5,3.5 0 1,1 61.99,48.5 Z" />
+        android:pathData="M65,50.5 A4,4 0 1,1 64.99,50.5 Z" />
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M39,65 L49,53 L56,60 L61,55 L69,65 Z" />
+        android:pathData="M39.5,69.5 L51,55.5 L59,63.5 L64.5,58 L73.5,69.5 Z" />
 </vector>
