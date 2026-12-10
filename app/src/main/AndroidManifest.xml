@@ -16,6 +16,8 @@
     <!-- MANAGE_MEDIA supports user-granted appop via ACTION_REQUEST_MANAGE_MEDIA on API 31+.
          The generic protected-permission lint rule does not account for this settings grant. -->
     <uses-permission android:name="android.permission.MANAGE_MEDIA" tools:ignore="ProtectedPermissions" />
+    <!-- 预留用于后续用户主动拉取在线拼图相框包（当前网络拉取为占位，无后台上传或统计） -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".GalleryApp"

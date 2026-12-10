@@ -83,6 +83,12 @@ private val ThumbSpacing = 2.dp
 private val OpenSideGap = 9.dp
 private const val SnapDuration = 125
 
+/** Persists known filmstrip thumbnail aspect ratios across viewer sessions to avoid frame-0 width jumps. */
+private val PersistentFilmstripAspects = LruCache<String, Float>(512)
+
+private fun filmstripAspectCacheKey(photo: PhotoEntity, revision: Long): String =
+    "${photo.uri}|${photo.sizeBytes}|${photo.lastModified}|$revision"
+
 private data class ThumbSize(val width: Float, val height: Float, val gap: Float = 0f) {
     val slotWidth: Float get() = width + gap * 2
 
@@ -103,6 +109,7 @@ internal fun PhotoFilmstrip(
     thumbnailEdge: Int,
     enabled: Boolean,
     timeline: VideoTimeline?,
+    centerAspectHint: Pair<String, Float>? = null,
     onTravel: (Double) -> Unit,
     onScrub: (Int) -> Unit,
     onSelect: (Int) -> Unit,
@@ -116,8 +123,10 @@ internal fun PhotoFilmstrip(
     val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
     val scope = rememberCoroutineScope()
     val app = LocalContext.current.applicationContext as GalleryApp
+    val imageLoader = LocalContext.current.imageLoader
     val revisions by app.photoEdits.thumbnailRevisions.collectAsState()
     val aspects = remember { LruCache<Pair<PhotoEntity, Long>, MutableState<Float?>>(64) }
+    val latestAspectHint by rememberUpdatedState(centerAspectHint)
     var stripPosition by remember(photos) { mutableDoubleStateOf(0.0) }
     var tracking by remember(photos) { mutableStateOf(false) }
     var snapIndex by remember(photos) { mutableStateOf<Int?>(null) }
@@ -305,8 +314,28 @@ internal fun PhotoFilmstrip(
             val progress = (position - left).toFloat()
             fun openSize(index: Int): ThumbSize {
                 val photo = photos[index]
-                val ratio = aspects.aspectState(photo to (revisions[photo.uri] ?: 0)).value
-                    ?: decoded[photo.uri]?.let { it.width.toFloat() / it.height } ?: 1f
+                val revision = revisions[photo.uri] ?: 0L
+                val cacheKey = filmstripAspectCacheKey(photo, revision)
+                val stateRatio = aspects.aspectState(photo to revision).value
+                val hintedRatio = latestAspectHint?.takeIf { it.first == photo.uri }?.second
+                val memRatio = if (stateRatio == null && hintedRatio == null) {
+                    val full = photo.galleryThumbnail(thumbnailEdge, revision)
+                    val memBmp = imageLoader.memoryCache?.get(full.memoryKey)?.bitmap
+                        ?: imageLoader.memoryCache?.get(full.quickThumbnail().memoryKey)?.bitmap
+                    memBmp?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height }
+                } else null
+                val resolved = stateRatio
+                    ?: PersistentFilmstripAspects.get(cacheKey)
+                    ?: hintedRatio
+                    ?: memRatio
+                    ?: decoded[photo.uri]?.takeIf { revision == 0L && it.width > 0 && it.height > 0 }?.let {
+                        it.width.toFloat() / it.height
+                    }
+                    ?: 1f
+                if (resolved != 1f || stateRatio != null || hintedRatio != null || memRatio != null) {
+                    PersistentFilmstripAspects.put(cacheKey, resolved)
+                }
+                val ratio = resolved.coerceIn(0.4f, 2.5f)
                 val openWidth = minOf(compact.height * ratio, width * .55f)
                 val openHeight = openWidth / ratio
                 return ThumbSize(openWidth, openHeight, OpenSideGap.toPx())
@@ -356,7 +385,8 @@ internal fun PhotoFilmstrip(
 }
 
 private fun LruCache<Pair<PhotoEntity, Long>, MutableState<Float?>>.aspectState(key: Pair<PhotoEntity, Long>): MutableState<Float?> =
-    get(key) ?: mutableStateOf<Float?>(null).also { put(key, it) }
+    get(key) ?: mutableStateOf(PersistentFilmstripAspects.get(filmstripAspectCacheKey(key.first, key.second)))
+        .also { put(key, it) }
 
 @Composable
 private fun FilmstripThumbnail(
@@ -382,7 +412,9 @@ private fun FilmstripThumbnail(
             modifier = Modifier.fillMaxSize(), onSuccess = {
                 val drawable = it.result.drawable
                 if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
-                    aspect.value = drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight
+                    val ratio = drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight
+                    PersistentFilmstripAspects.put(filmstripAspectCacheKey(photo, revision), ratio)
+                    aspect.value = ratio
                 }
             })
     }

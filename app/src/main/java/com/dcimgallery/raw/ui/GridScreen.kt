@@ -96,6 +96,7 @@ internal fun GridScreen(
     onBeginSelection: (String?) -> Unit, onToggleSelection: (String) -> Unit,
     onDragSelection: (Set<String>) -> Unit,
     onSelectAll: () -> Unit, onCancelSelection: () -> Unit, onDeleteSelected: () -> Unit,
+    onCollageSelected: () -> Unit = {},
     mediaManagementGranted: Boolean, onManageMedia: (() -> Unit)?,
     albumTitle: String? = null, onBackToAlbums: (() -> Unit)? = null,
     loadingAlbum: Boolean = false,
@@ -126,7 +127,9 @@ internal fun GridScreen(
     val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
     val safeBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val showTrashActions = recentlyDeleted != null && photos.isNotEmpty()
+    val showSelectionActions = selecting && recentlyDeleted == null
     val tabSpace = when {
+        showSelectionActions -> 72.dp
         homeTabs -> GalleryHomeTabSpace
         showTrashActions -> 68.dp
         else -> 0.dp
@@ -195,6 +198,19 @@ internal fun GridScreen(
                     onBeginSelection, onDragSelection)
             } else Modifier
             CompositionLocalProvider(LocalViewConfiguration provides galleryViewConfig) {
+                val selectedPhotoOrder = remember(selectedUris, photos) {
+                    val photoMap = photos.associateBy { it.uri }
+                    buildMap {
+                        var order = 1
+                        for (uri in selectedUris) {
+                            val item = photoMap[uri] ?: continue
+                            if (!item.isVideo) {
+                                put(uri, order)
+                                order++
+                            }
+                        }
+                    }
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(GalleryColumnCount),
                     state = gridState,
@@ -212,9 +228,12 @@ internal fun GridScreen(
                                 dragSelection.isSelected(index, photo.uri, selectedUris)
                             }
                         }
+                        val orderNumber = if (chosen && !dragSelection.dragging && selectedPhotoOrder.size <= 9) {
+                            selectedPhotoOrder[photo.uri]
+                        } else null
                         GridCell(
                             photo, thumbnailEdge, !interactive || fastScrolling || gridState.isScrollInProgress,
-                            photo.uri in usb, photo.uri in favoriteUris, selecting, chosen,
+                            photo.uri in usb, photo.uri in favoriteUris, selecting, chosen, orderNumber,
                             interactive && !deleting, tileBackground, headerBottom,
                             onClick = { if (selecting) onToggleSelection(photo.uri) else onOpen(photo.uri) },
                             onLongClick = if (selecting || recentlyDeleted != null) null else ({ onBeginSelection(photo.uri) }),
@@ -262,12 +281,10 @@ internal fun GridScreen(
                             Text("全选", color = chrome.ink, fontSize = 14.sp, style = TextStyle(shadow = shadow))
                         }
                     }
-                    if (recentlyDeleted == null) FloatingToolbar(Modifier.width(if (albumTitle != null && !selecting) 44.dp else GalleryTopCapsuleWidth),
+                    if (recentlyDeleted == null) FloatingToolbar(Modifier.width(if (selecting || albumTitle != null) 44.dp else GalleryTopCapsuleWidth),
                         fill = capsule, horizontalInset = 1.dp,
                         verticalInset = GalleryTopControlInset) {
                         if (selecting) {
-                            FloatingToolbarAction(StudioSymbol.Trash2, "删除选中照片", onDeleteSelected,
-                                enabled = actionsEnabled && selectedCount > 0, tint = icons, iconSize = GalleryTopGlyphSize)
                             FloatingToolbarAction(StudioSymbol.X, "取消多选", cancelSelection,
                                 enabled = interactive && !deleting, tint = icons, iconSize = GalleryTopGlyphSize)
                         } else {
@@ -307,10 +324,66 @@ internal fun GridScreen(
                 }
             }
         }
-        if (interactive && !selecting && !deleting && recentlyDeleted == null) {
+        // Keep the fast scroller mounted in the scene while the viewer fades back so it never flashes in.
+        if (!selecting && !deleting && recentlyDeleted == null) {
             GalleryFastScroller(photos, gridState, dark,
                 top = topPadding + 3.dp, bottom = maxOf(37.dp, safeBottom + tabSpace + 14.dp),
+                enabled = interactive,
                 onDraggingChanged = { fastScrolling = it })
+        }
+        if (interactive && showSelectionActions) {
+            val selectedCount = dragSelection.count(selectedUris)
+            val validPhotoCount = remember(photos, selectedUris) {
+                photos.count { it.uri in selectedUris && !it.isVideo }
+            }
+            val actionsEnabled = !deleting && !dragSelection.dragging
+            val collageReady = validPhotoCount in 2..9
+            FloatingToolbar(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 8.dp),
+                fill = capsule, horizontalInset = 4.dp, verticalInset = 4.dp,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val collageBg = if (collageReady) StudioColors.Accent else Color.Transparent
+                    val collageInk = if (collageReady) StudioColors.OnAccent else icons.copy(alpha = 0.45f)
+                    Row(
+                        Modifier
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .background(collageBg)
+                            .studioPressable(enabled = actionsEnabled, onClick = onCollageSelected)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        StudioIcon(StudioSymbol.Collage, Modifier.size(16.dp), tint = collageInk)
+                        Text(
+                            if (validPhotoCount > 0) "拼图 ($validPhotoCount)" else "拼图",
+                            color = collageInk,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                    val deleteEnabled = actionsEnabled && selectedCount > 0
+                    val deleteInk = if (deleteEnabled) StudioColors.Danger else icons.copy(alpha = 0.35f)
+                    Row(
+                        Modifier
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .studioPressable(enabled = deleteEnabled, onClick = onDeleteSelected)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        StudioIcon(StudioSymbol.Trash2, Modifier.size(16.dp), tint = deleteInk)
+                        Text("删除", color = deleteInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
         }
         if (interactive && showTrashActions) {
             val enabled = !deleting && !recentlyDeleted.loading && !recentlyDeleted.failed
@@ -395,7 +468,7 @@ private fun GallerySourceChoice(label: String, symbol: StudioSymbol, ink: Color,
 @Composable
 private fun GridCell(
     photo: PhotoEntity, edge: Int, scrolling: Boolean, usb: Boolean, favorite: Boolean,
-    selecting: Boolean, chosen: Boolean, enabled: Boolean,
+    selecting: Boolean, chosen: Boolean, selectionOrder: Int?, enabled: Boolean,
     tileBackground: Color, headerBottom: Int, onClick: () -> Unit, onLongClick: (() -> Unit)?,
 ) {
     val context = LocalContext.current
@@ -484,7 +557,19 @@ private fun GridCell(
                     .border(1.5.dp, if (chosen) StudioColors.Accent else Color.White, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                if (chosen) Icon(painterResource(StudioSymbol.Check.toolbarResource), null, Modifier.size(13.dp), tint = StudioColors.OnAccent)
+                if (chosen) {
+                    if (selectionOrder != null) {
+                        Text(
+                            selectionOrder.toString(),
+                            color = StudioColors.OnAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(lineHeight = 12.sp, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        )
+                    } else {
+                        Icon(painterResource(StudioSymbol.Check.toolbarResource), null, Modifier.size(13.dp), tint = StudioColors.OnAccent)
+                    }
+                }
             }
         }
     }

@@ -67,12 +67,12 @@ manifest = project / 'app/build/intermediates/merged_manifests/release/processRe
 root = ET.parse(manifest).getroot()
 app = root.find('application')
 permissions = [p.get(android+'name') for p in root.findall('uses-permission')]
-assert 'android.permission.INTERNET' not in permissions
 assert app.get(android+'debuggable', 'false') == 'false'
 report = '# Release 准备核验记录\n\n日期：2026-10-14。非上架/签名完成证明。\n\n'
 report += '- assembleRelease、lintRelease 已通过；lint：0 errors, 8 warnings（本次实际执行结果）。\n'
 report += f'- 合并 Manifest 包名：{root.get("package")}；版本：{root.get(android+"versionName")}（{root.get(android+"versionCode")}）。\n'
-report += '- Release 无 debuggable=true；未声明 INTERNET。allowBackup=false。\n'
+has_internet = 'android.permission.INTERNET' in permissions
+report += f'- Release 无 debuggable=true；INTERNET 权限：{"已声明（预留在线相框包下载）" if has_internet else "未声明"}。allowBackup=false。\n'
 report += '- 完整合并权限：\n' + ''.join(f'  - {permission}\n' for permission in permissions)
 report += '- AndroidX 增加包名专属 signature 级动态广播权限；不是额外读取照片/身份/网络的危险权限。\n'
 report += '- releaseRuntimeClasspath 已解析并归档许可证元数据；图标 256/512 PNG 已检查、均低于 50 KB。\n'

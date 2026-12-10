@@ -12,6 +12,8 @@ import android.provider.MediaStore
 import android.util.LruCache
 import androidx.core.content.FileProvider
 import com.dcimgallery.raw.GalleryApp
+import com.dcimgallery.raw.core.frame.PhotoFrameExif
+import com.dcimgallery.raw.core.frame.hasEffect
 import com.dcimgallery.raw.core.tone.PhotoEdits
 import com.dcimgallery.raw.core.tone.render
 import com.dcimgallery.raw.core.cr3.Cr3Parser
@@ -115,13 +117,22 @@ class RawDecodeRepository(private val app: GalleryApp) {
     internal suspend fun overwritePhoto(
         photo: PhotoEntity, edits: PhotoEdits, authorize: suspend (IntentSender) -> Boolean,
     ): PhotoOverwriteResult = withContext(Dispatchers.IO) {
+        val frameExif = if (edits.frame.hasEffect) {
+            PhotoFrameExif.readForPhoto(
+                context = app,
+                uriString = photo.uri,
+                takenAt = photo.takenAt,
+                sizeBytes = photo.sizeBytes,
+                lastModified = photo.lastModified,
+            )
+        } else null
         val result = PhotoOverwrite(app).save(Uri.parse(photo.uri), authorize,
             onSaved = { app.photoEdits.clearAfterOverwrite(photo.uri) }) { original, format, staged ->
             val source = decodeStill(original::inputStream)
             var frame = source
             var encoded = false
             try {
-                frame = edits.render(source, app.cubeLuts)
+                frame = edits.render(source, app.cubeLuts, app.photoFrameAssets, frameExif)
                 check(staged.outputStream().buffered().use { frame.compress(format, 96, it) }) {
                     "无法编码编辑后的照片"
                 }
@@ -256,7 +267,10 @@ class RawDecodeRepository(private val app: GalleryApp) {
 
     private suspend fun <T> withJpegBitmap(uriString: String, edits: PhotoEdits, write: (Bitmap) -> T): T {
         val source = checkNotNull(decode(uriString)) { "图片解码失败" }
-        val frame = edits.render(source, app.cubeLuts)
+        val frameExif = if (edits.frame.hasEffect) {
+            PhotoFrameExif.readForPhoto(app, uriString)
+        } else null
+        val frame = edits.render(source, app.cubeLuts, app.photoFrameAssets, frameExif)
         try {
             return write(frame)
         } finally {

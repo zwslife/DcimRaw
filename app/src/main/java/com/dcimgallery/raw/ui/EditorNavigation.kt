@@ -1,5 +1,8 @@
 package com.dcimgallery.raw.ui
 
+import com.dcimgallery.raw.core.frame.PhotoFrameCategory
+import com.dcimgallery.raw.core.frame.PhotoFrameSelection
+import com.dcimgallery.raw.core.frame.hasEffect as hasFrameEffect
 import com.dcimgallery.raw.core.geometry.PhotoGeometry
 import com.dcimgallery.raw.core.tone.FilterCollection
 import com.dcimgallery.raw.core.tone.FilterSelection
@@ -14,6 +17,7 @@ enum class EditorRootTab(val label: String) {
     CROP("构图"),
     EFFECT("效果"),
     PORTRAIT("人像"),
+    FRAME("相框"),
 }
 
 enum class ToneSubTab(val label: String, val maskSupported: Boolean) {
@@ -58,6 +62,7 @@ internal data class EditorSnapshot(
     val layers: List<MaskLayer>,
     val geometry: PhotoGeometry,
     val filter: FilterSelection? = null,
+    val frame: PhotoFrameSelection? = null,
 )
 
 internal data class EditorDrillEntry(
@@ -76,6 +81,7 @@ internal data class EditorNavState(
     val rootTab: EditorRootTab = EditorRootTab.FILTER,
     val stack: List<EditorDrillEntry> = emptyList(),
     val filterCollection: FilterCollection = FilterCollection.HOT,
+    val frameCategory: PhotoFrameCategory = PhotoFrameCategory.ALL,
     val toneSubTab: ToneSubTab = ToneSubTab.LIGHT,
     val hslDimension: HslDimension = HslDimension.HUE,
     val curveChannel: CurveChannelTab = CurveChannelTab.RGB,
@@ -170,6 +176,12 @@ internal data class EditorNavState(
     fun selectCurveChannel(channel: CurveChannelTab): EditorNavState =
         if (curveChannel == channel) this else copy(
             curveChannel = channel,
+            lastTransition = EditorTransitionKind.NONE,
+        )
+
+    fun selectFrameCategory(category: PhotoFrameCategory): EditorNavState =
+        if (frameCategory == category) this else copy(
+            frameCategory = category,
             lastTransition = EditorTransitionKind.NONE,
         )
 
@@ -299,6 +311,7 @@ internal fun hasRootTabEdits(
     layers: List<MaskLayer>,
     geometry: PhotoGeometry,
     activeFilter: FilterSelection?,
+    activeFrame: PhotoFrameSelection? = null,
 ): Boolean = when (tab) {
     EditorRootTab.FILTER -> activeFilter.hasEffect
     EditorRootTab.TONE -> hasLightEdits(activeTone) || hasColorEdits(activeTone) ||
@@ -306,4 +319,5 @@ internal fun hasRootTabEdits(
     EditorRootTab.CROP -> !geometry.isIdentity
     EditorRootTab.EFFECT -> hasEffectEdits(activeTone)
     EditorRootTab.PORTRAIT -> layers.any { it.id.startsWith("face-light:") && it.enabled && !it.tone.isNeutral }
+    EditorRootTab.FRAME -> activeFrame.hasFrameEffect
 }

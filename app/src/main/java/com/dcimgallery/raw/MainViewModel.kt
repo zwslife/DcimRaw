@@ -17,6 +17,10 @@ import com.dcimgallery.raw.core.coil.GalleryThumbnail
 import com.dcimgallery.raw.core.coil.PreviewCache
 import com.dcimgallery.raw.core.raw.DecodedCache
 import com.dcimgallery.raw.core.raw.PhotoOverwriteResult
+import com.dcimgallery.raw.core.collage.CollageExporter
+import com.dcimgallery.raw.core.frame.PhotoFrameCatalog
+import com.dcimgallery.raw.core.frame.PhotoFrameSelection
+import com.dcimgallery.raw.core.frame.hasEffect as hasFrameEffect
 import com.dcimgallery.raw.core.raw.RawDecodeRepository
 import com.dcimgallery.raw.core.raw.RawDecoder
 import com.dcimgallery.raw.core.saf.SafManager
@@ -323,6 +327,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val geometry: StateFlow<Map<String, PhotoGeometry>> = _geometry
     private val _filters = MutableStateFlow<Map<String, FilterSelection?>>(emptyMap())
     val filters = _filters.asStateFlow()
+    private val _frames = MutableStateFlow<Map<String, PhotoFrameSelection?>>(emptyMap())
+    val frames = _frames.asStateFlow()
     private val editStore = galleryApp.photoEdits
     private val _editWriteAuthorization = MutableStateFlow<EditWriteAuthorization?>(null)
     val editWriteAuthorization = _editWriteAuthorization.asStateFlow()
@@ -330,6 +336,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _editCopyReason = MutableStateFlow<String?>(null)
     val editCopyReason = _editCopyReason.asStateFlow()
     private val loadedEdits = mutableSetOf<String>()
+    private val _loadedEditUris = MutableStateFlow<Set<String>>(emptySet())
+    val loadedEditUris = _loadedEditUris.asStateFlow()
     private val loadingEdits = mutableMapOf<String, Job>()
     private val pendingSaves = mutableMapOf<String, Job>()
     private val editSaveMutex = Mutex()
@@ -342,16 +350,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val undoEdits = ArrayDeque<PhotoEdits>()
     private val redoEdits = ArrayDeque<PhotoEdits>()
     private val filterStrengths = mutableMapOf<String, Int>()
-    // The session keeps recipes even after clearing or undoing the last selected filter.
+    // The session keeps recipes even after clearing or undoing the last selected filter/frame.
     private val editorUsedFilter: Boolean get() = filterStrengths.isNotEmpty()
+    private var editorUsedFrame = false
     private var continuousEdit = false
     private var recordedGesture = false
     private val _editHistory = MutableStateFlow(false to false)
     val editHistory: StateFlow<Pair<Boolean, Boolean>> = _editHistory
 
     fun editingGesture(active: Boolean) {
+        val wasActive = continuousEdit
         continuousEdit = active
         recordedGesture = false
+        if (wasActive && !active) {
+            editBaseline?.first?.let { uri ->
+                if (editSnapshot(uri).hasColorChanges && toneFull.value?.first != uri) {
+                    scheduleFullDisplayRefine(uri, delayMillis = 60L)
+                }
+            }
+        }
     }
 
     private fun publishEditHistory() {
@@ -362,6 +379,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         undoEdits.clear()
         redoEdits.clear()
         filterStrengths.clear()
+        editorUsedFrame = false
         editingGesture(false)
         publishEditHistory()
     }
@@ -384,6 +402,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         to.addLast(editSnapshot(uri))
         editingGesture(false)
         _geometry.update { it + (uri to snapshot.geometry) }
+        _frames.update { it + (uri to snapshot.frame) }
         replaceColorEdits(uri, snapshot)
         publishEditHistory()
     }
@@ -409,6 +428,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val snapshot = editSnapshot(uri)
                     editBaseline = uri to snapshot
                     rememberFilterStrength(snapshot.filter)
+                    editorUsedFrame = snapshot.frame.hasFrameEffect
                     selectedIndex.value = index
                     _editingUri.value = uri
                 }
@@ -440,6 +460,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _masks.update { it + (uri to baseline.masks) }
                         _geometry.update { it + (uri to baseline.geometry) }
                         _filters.update { it + (uri to baseline.filter) }
+                        _frames.update { it + (uri to baseline.frame) }
                         if (toneFull.value?.first == uri) toneFull.value = null
                         if (tonePreview.value?.first == uri) tonePreview.value = null
                         if (baseline.hasColorChanges) {
@@ -459,7 +480,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun needsEditorSaveChoice(): Boolean = !editorUsedFilter &&
+    fun needsEditorSaveChoice(): Boolean = !editorUsedFilter && !editorUsedFrame &&
         editBaseline?.let { (uri, _) -> editSnapshot(uri).hasVisibleChanges } == true
 
     private suspend fun commitEditorPhoto(
@@ -467,8 +488,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     ): Boolean {
         val uri = photo.uri
         editSaveMutex.withLock {
-            // Commit the session's editable adjustments even if its last filter was cleared.
-            if (!saveCopy && editorUsedFilter) {
+            // Commit the session's non-destructive recipe (filters / photo frames).
+            if (!saveCopy && (editorUsedFilter || editorUsedFrame || snapshot.frame.hasFrameEffect)) {
                 withContext(Dispatchers.IO) { editStore.save(uri, snapshot) }
                 renderToneFullDisplay(photo)
                 return true
@@ -513,6 +534,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _masks.update { it - uri }
                     _geometry.update { it - uri }
                     _filters.update { it - uri }
+                    _frames.update { it - uri }
                 }
                 toast.value = "原图已更新"
             }
@@ -541,7 +563,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onEditWriteResult(granted: Boolean) { editWriteConsent?.complete(granted) }
 
     private fun editSnapshot(uri: String) = PhotoEdits(_toneParams.value[uri] ?: ToneParams(),
-        _masks.value[uri].orEmpty(), _geometry.value[uri] ?: PhotoGeometry(), _filters.value[uri])
+        _masks.value[uri].orEmpty(), _geometry.value[uri] ?: PhotoGeometry(), _filters.value[uri],
+        _frames.value[uri])
     private val editClipboard = PhotoEditClipboard()
     val canPasteEdits = MutableStateFlow(false)
 
@@ -570,14 +593,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_editBusy.value || editSnapshot(uri) == PhotoEdits()) return
         recordEdit(uri)
         _geometry.update { it + (uri to PhotoGeometry()) }
+        _frames.update { it + (uri to null) }
         replaceColorEdits(uri, PhotoEdits())
     }
 
     private fun applyEdits(uri: String, edits: PhotoEdits) {
         if (_editBusy.value) return
         val previous = editSnapshot(uri)
-        if (previous.tone == edits.tone && previous.masks == edits.masks && previous.filter == edits.filter) return
+        if (previous.tone == edits.tone && previous.masks == edits.masks &&
+            previous.filter == edits.filter && previous.frame == edits.frame) return
         recordEdit(uri)
+        if (edits.frame.hasFrameEffect) editorUsedFrame = true
+        _frames.update { it + (uri to edits.frame) }
         replaceColorEdits(uri, edits)
         saveEdits(uri)
     }
@@ -589,7 +616,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (editBaseline?.first == uri) rememberFilterStrength(edits.filter)
         if (toneFull.value?.first == uri) toneFull.value = null
         if (tonePreview.value?.first == uri) tonePreview.value = null
-        renderTonePreview(uri)
+        if (edits.hasColorChanges) {
+            renderTonePreview(uri)
+            scheduleFullDisplayRefine(uri)
+        } else {
+            fullRefineJob?.cancel()
+        }
     }
 
     fun selectFilter(uri: String, id: String?) {
@@ -609,7 +641,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         rememberFilterStrength(selection)
         _filters.update { it + (uri to selection) }
         if (toneFull.value?.first == uri) toneFull.value = null
-        renderTonePreview(uri)
+        if (!editSnapshot(uri).hasColorChanges) {
+            fullRefineJob?.cancel()
+            if (tonePreview.value?.first == uri) tonePreview.value = null
+        } else {
+            renderTonePreview(uri)
+            scheduleFullDisplayRefine(uri, delayMillis = 120L)
+        }
     }
 
     private fun rememberFilterStrength(selection: FilterSelection?) {
@@ -623,7 +661,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         recordEdit(uri)
         _masks.update { it + (uri to layers) }
         if (toneFull.value?.first == uri) toneFull.value = null
-        renderTonePreview(uri)
+        if (!editSnapshot(uri).hasColorChanges) {
+            fullRefineJob?.cancel()
+            if (tonePreview.value?.first == uri) tonePreview.value = null
+        } else {
+            renderTonePreview(uri)
+            scheduleFullDisplayRefine(uri)
+        }
         saveEdits(uri)
     }
 
@@ -631,6 +675,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_editBusy.value || (_geometry.value[uri] ?: PhotoGeometry()) == geometry.normalized()) return
         recordEdit(uri)
         _geometry.update { it + (uri to geometry.normalized()) }
+        saveEdits(uri)
+    }
+
+    fun setPhotoFrame(uri: String, selection: PhotoFrameSelection?) {
+        if (_editBusy.value) return
+        val normalized = selection?.takeIf { PhotoFrameCatalog[it.id] != null }?.normalized()
+        if (_frames.value[uri] == normalized) return
+        recordEdit(uri)
+        editorUsedFrame = true
+        _frames.update { it + (uri to normalized) }
         saveEdits(uri)
     }
 
@@ -654,19 +708,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadEdits(uri: String): Job? {
         if (!loadedEdits.add(uri)) return loadingEdits[uri]
         return viewModelScope.launch {
-            val saved = withContext(Dispatchers.IO) { editStore.load(uri) } ?: return@launch
-            // 加载期间用户已开始操作时，保留当前编辑。
-            _toneParams.update { if (uri in it) it else it + (uri to saved.tone) }
-            _masks.update { if (uri in it) it else it + (uri to saved.masks) }
-            _geometry.update { if (uri in it) it else it + (uri to saved.geometry) }
-            _filters.update { if (uri in it) it else it + (uri to saved.filter) }
-            renderTonePreview(uri)
+            try {
+                val saved = withContext(Dispatchers.IO) { editStore.load(uri) }
+                if (saved != null) {
+                    // 加载期间用户已开始操作时，保留当前编辑。
+                    _toneParams.update { if (uri in it) it else it + (uri to saved.tone) }
+                    _masks.update { if (uri in it) it else it + (uri to saved.masks) }
+                    _geometry.update { if (uri in it) it else it + (uri to saved.geometry) }
+                    _filters.update { if (uri in it) it else it + (uri to saved.filter) }
+                    _frames.update { if (uri in it) it else it + (uri to saved.frame) }
+                    if (editSnapshot(uri).hasColorChanges && (currentPhotoUri == uri || _editingUri.value == uri)) {
+                        if (_decodedMap.value.containsKey(uri)) {
+                            visiblePhotos.firstOrNull { it.uri == uri }?.let(::ensureToneEngine)
+                            scheduleFullDisplayRefine(uri, delayMillis = 0L)
+                        } else {
+                            renderTonePreview(uri)
+                        }
+                    }
+                }
+            } finally {
+                _loadedEditUris.update { it + uri }
+            }
         }.also { loadingEdits[uri] = it }
     }
 
     /** 离开编辑页或应用进入后台时立即落盘，取消等待中的防抖。 */
     fun persistEdits() {
-        (_toneParams.value.keys + _masks.value.keys + _geometry.value.keys + _filters.value.keys)
+        (_toneParams.value.keys + _masks.value.keys + _geometry.value.keys + _filters.value.keys + _frames.value.keys)
             .forEach { saveEdits(it, 0) }
     }
 
@@ -765,7 +833,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setSelectedPhotos(uris: Set<String>) {
         if (!_deleting.value) {
             _selecting.value = true
-            _selectedUris.value = uris.intersect(visiblePhotos.mapTo(HashSet()) { it.uri })
+            val visible = visiblePhotos.mapTo(HashSet()) { it.uri }
+            _selectedUris.value = uris.filterTo(LinkedHashSet()) { it in visible }
         }
     }
     fun selectAllPhotos() { if (!_deleting.value) _selectedUris.value = visiblePhotos.mapTo(LinkedHashSet()) { it.uri } }
@@ -863,10 +932,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openPhoto(uri: String) {
         val index = visiblePhotos.indexOfFirst { it.uri == uri }
         if (index < 0) return
+        val photo = visiblePhotos[index]
         currentPhotoUri = uri
         settledPhotoUri = uri
         previewForward = true
         _previewDeletionLanding.value = null
+        if (!photo.isVideo) {
+            loadEdits(uri)
+            decodePhoto(uri)
+        }
         selectedIndex.value = index
     }
 
@@ -885,7 +959,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun decodePhoto(uri: String): Job? {
         loadEdits(uri)
-        if (_decodedMap.value.containsKey(uri)) return null
+        if (_decodedMap.value.containsKey(uri)) {
+            if (editSnapshot(uri).hasColorChanges && (currentPhotoUri == uri || _editingUri.value == uri) &&
+                toneFull.value?.first != uri) {
+                visiblePhotos.firstOrNull { it.uri == uri }?.let(::ensureToneEngine)
+                scheduleFullDisplayRefine(uri, delayMillis = 0L)
+            }
+            return null
+        }
         return decodeJobs[uri] ?: viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val bitmap = rawRepository.decode(uri)
@@ -893,6 +974,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _decodedMap.update { old ->
                         (old + (uri to bitmap)).entries.toList().takeLast(3)
                             .associate { it.key to it.value }
+                    }
+                    if (editSnapshot(uri).hasColorChanges && (currentPhotoUri == uri || _editingUri.value == uri)) {
+                        visiblePhotos.firstOrNull { it.uri == uri }?.let(::ensureToneEngine)
+                        scheduleFullDisplayRefine(uri, delayMillis = 0L)
                     }
                 }
             } finally {
@@ -910,7 +995,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         recordEdit(uri)
         _toneParams.update { it + (uri to params) }
         if (toneFull.value?.first == uri) toneFull.value = null
-        renderTonePreview(uri)
+        if (!editSnapshot(uri).hasColorChanges) {
+            fullRefineJob?.cancel()
+            if (tonePreview.value?.first == uri) tonePreview.value = null
+        } else {
+            renderTonePreview(uri)
+            scheduleFullDisplayRefine(uri)
+        }
         saveEdits(uri)
     }
 
@@ -918,6 +1009,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val toneMutex = Mutex()
     private val toneFullMutex = Mutex()
+    private var fullRefineJob: Job? = null
     private val previewMasks = MaskRenderCache()
     private val fullMasks = MaskRenderCache()
     private var toneHandle = 0L
@@ -957,6 +1049,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         previewWidth = dims[0]
                         previewHeight = dims[1]
                         renderTonePreviewLocked(photo.uri)
+                        if (editSnapshot(photo.uri).hasColorChanges && toneFull.value?.first != photo.uri) {
+                            scheduleFullDisplayRefine(photo.uri, delayMillis = 100L)
+                        }
                     }
                 }
             }
@@ -985,6 +1080,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _filterPreviewSource.value = uri to frame
             frame
         }
+        if (!edits.hasColorChanges) {
+            // Never publish the 1024px preview buffer when color/filter edits are neutral;
+            // editor and viewer must fall back directly to full-resolution decoded bitmap.
+            if (tonePreview.value?.first == uri) tonePreview.value = null
+            return
+        }
         val filter = edits.filter
         if (!filter.hasEffect) {
             tonePreview.value = uri to base
@@ -995,24 +1096,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else frame.recycle()
     }
 
+    /** 滑杆/滤镜操作停顿后自动在后台补渲全尺寸高清图，确保编辑页与预览页放大细节清晰。 */
+    private fun scheduleFullDisplayRefine(uri: String, delayMillis: Long = 180L) {
+        fullRefineJob?.cancel()
+        if (continuousEdit) return
+        if (!editSnapshot(uri).hasColorChanges) {
+            if (toneFull.value?.first == uri) toneFull.value = null
+            return
+        }
+        fullRefineJob = viewModelScope.launch {
+            delay(delayMillis)
+            if (continuousEdit) return@launch
+            if (editBaseline?.first != uri && currentPhotoUri != uri && toneHandleUri != uri) return@launch
+            renderToneFullDisplayByUri(uri, saveOnDisk = editBaseline?.first != uri)
+        }
+    }
+
     /** 调色面板关闭：全尺寸定稿渲染（大图恢复全画质）。 */
     fun renderToneFullDisplay(photo: PhotoEntity) {
-        val uri = photo.uri
-        saveEdits(uri, 0)
+        fullRefineJob?.cancel()
+        renderToneFullDisplayByUri(photo.uri, saveOnDisk = true)
+    }
+
+    private fun renderToneFullDisplayByUri(uri: String, saveOnDisk: Boolean) {
+        if (saveOnDisk) saveEdits(uri, 0)
         val edits = editSnapshot(uri)
         if (!edits.hasColorChanges) {
-            toneFull.value = null
+            if (toneFull.value?.first == uri) toneFull.value = null
             return
         }
         val src = _decodedMap.value[uri] ?: return
+        val onlyFilter = edits.tone.isNeutral && edits.masks.none { it.enabled && !it.tone.isNeutral }
         viewModelScope.launch(Dispatchers.Default) {
             // 全尺寸渲染只读 src，不占用预览会话锁，避免重新打开面板时被阻塞。
             toneFullMutex.withLock {
                 // 独立串行，避免多次完成操作同时分配多张全尺寸图片。
-                if (editSnapshot(uri) != edits || toneHandleUri != uri ||
-                    toneFull.value?.first == uri) return@withLock
-                val data = edits.tone.toRenderData()
-                val dst = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+                val stillActive = toneHandleUri == uri || _editingUri.value == uri || currentPhotoUri == uri
+                if (editSnapshot(uri) != edits || !stillActive || toneFull.value?.first == uri) return@withLock
+                val dst = if (onlyFilter) {
+                    src.copy(Bitmap.Config.ARGB_8888, true) ?: return@withLock
+                } else {
+                    Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+                }
                 var published = false
                 try {
                     val rendered = withContext(Dispatchers.IO) {
@@ -1021,15 +1146,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         try {
                             // 全尺寸补帧让出 CPU；拨盘实时预览保持正常优先级。
                             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                            RawDecoder.renderToneFull(src, data.matrix, data.lut, data.hsl, data.effects, dst) &&
-                                fullMasks.apply(dst, edits.masks) && galleryApp.cubeLuts.apply(dst, edits.filter)
+                            if (onlyFilter) {
+                                galleryApp.cubeLuts.apply(dst, edits.filter)
+                            } else {
+                                val data = edits.tone.toRenderData()
+                                RawDecoder.renderToneFull(src, data.matrix, data.lut, data.hsl, data.effects, dst) &&
+                                    fullMasks.apply(dst, edits.masks) && galleryApp.cubeLuts.apply(dst, edits.filter)
+                            }
                         } finally {
                             Process.setThreadPriority(previousPriority)
                         }
                     }
                     if (rendered) {
                         withContext(Dispatchers.Main.immediate) {
-                            if (editSnapshot(uri) == edits && toneHandleUri == uri) {
+                            val activeNow = toneHandleUri == uri || _editingUri.value == uri || currentPhotoUri == uri
+                            if (editSnapshot(uri) == edits && activeNow) {
                                 toneFull.value = uri to dst
                                 published = true
                             }
@@ -1095,6 +1226,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 toast.value = reason?.let { "导出失败：$it" } ?: "内嵌 JPEG 已导出到相册（未应用调色）"
             } finally { _exporting.value = false }
         }
+    }
+
+    internal fun createCollageExporter(): CollageExporter =
+        CollageExporter(galleryApp, rawRepository, galleryApp.collageFrames)
+
+    internal suspend fun loadPhotoEditsForCollage(uri: String): PhotoEdits {
+        loadEdits(uri)?.join()
+        return editSnapshot(uri)
     }
 
     fun export(photo: PhotoEntity) {

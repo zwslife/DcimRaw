@@ -41,6 +41,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -53,11 +54,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dcimgallery.raw.GalleryApp
 import com.dcimgallery.raw.MainViewModel
+import com.dcimgallery.raw.ui.collage.CollageEditorScreen
 import com.dcimgallery.raw.core.coil.GalleryThumbnail
 import com.dcimgallery.raw.core.exif.ExifInfo
 import com.dcimgallery.raw.core.exif.ExifReader
 import com.dcimgallery.raw.core.exif.PhotoPlaceIndex
+import com.dcimgallery.raw.core.frame.PhotoFrameExif
+import com.dcimgallery.raw.core.tone.hasEffect
 import com.dcimgallery.raw.core.raw.PhotoFormatProbe
 import com.dcimgallery.raw.core.raw.PhotoFileType
 import com.dcimgallery.raw.core.media.requiredMediaPermissions
@@ -190,13 +195,18 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         } else viewModel.deletePhotos(requested, onRejected, onQuickRemoval)
     }
     var pendingExport by remember { mutableStateOf<Pair<PhotoEntity, Boolean>?>(null) }
+    var pendingCollageExport by remember { mutableStateOf<(() -> Unit)?>(null) }
     val exportPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         val request = pendingExport
         pendingExport = null
+        val collageAction = pendingCollageExport
+        pendingCollageExport = null
         if (granted && request != null) {
             if (request.second) viewModel.exportEmbeddedJpeg(request.first) else viewModel.export(request.first)
+        } else if (granted && collageAction != null) {
+            collageAction()
         } else if (!granted) {
             Toast.makeText(context, "未获得存储写入权限，无法导出到相册", Toast.LENGTH_SHORT).show()
         }
@@ -207,6 +217,13 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
             pendingExport = photo to embedded
             exportPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else if (embedded) viewModel.exportEmbeddedJpeg(photo) else viewModel.export(photo)
+    }
+    fun requestCollageExportPermission(onGranted: () -> Unit) {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            pendingCollageExport = onGranted
+            exportPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else onGranted()
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     fun canReadMediaLocation() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
@@ -248,6 +265,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val toneFull by viewModel.toneFull.collectAsState()
     val masks by viewModel.masks.collectAsState()
     val filters by viewModel.filters.collectAsState()
+    val frames by viewModel.frames.collectAsState()
+    val loadedEditUris by viewModel.loadedEditUris.collectAsState()
     val filterPreviewSource by viewModel.filterPreviewSource.collectAsState()
     val geometry by viewModel.geometry.collectAsState()
     val editingUri by viewModel.editingUri.collectAsState()
@@ -302,6 +321,9 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     var openingPhoto by remember { mutableStateOf<PhotoOpenOrigin?>(null) }
     var editingOrigin by remember { mutableStateOf<PhotoEditOrigin?>(null) }
     var presentedEditor by remember { mutableStateOf<String?>(null) }
+    var collagePhotos by remember { mutableStateOf<List<PhotoEntity>?>(null) }
+    val collageExporter = remember(viewModel) { viewModel.createCollageExporter() }
+    val galleryApp = remember(context) { context.applicationContext as GalleryApp }
     val editorReturn = remember { Animatable(0f) }
     LaunchedEffect(editingUri, editBusy) {
         if (editingUri == null && !editBusy) editingOrigin = null
@@ -377,7 +399,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize().behindPhotoSheet(!pendingDelete.isNullOrEmpty() || !pendingPurge.isNullOrEmpty() || showMediaManagement)) {
-            val showGallery = !hasEditor || editingOrigin != null || returningFromEditor
+            val showGallery = collagePhotos == null && (!hasEditor || editingOrigin != null || returningFromEditor)
             if (showGallery && !hasAnySource) PermissionScreen(
                 onGrantLocal = { mediaPermissionLauncher.launch(requiredMediaPermissions()) },
                 onPickDirectory = { treeLauncher.launch(null) },
@@ -394,7 +416,9 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 val thumbnailEdge = with(density) {
                     GalleryThumbnail.bucket(((maxWidth - 6.dp) / GalleryColumnCount).roundToPx())
                 }
-                val backdrop = rememberGalleryGlassBackdrop(!viewing)
+                // Keep the gallery glass backdrop alive while viewing/returning so tab bar & top toolbar
+                // keep instant frosted glass on the first frame of returning to the grid.
+                val backdrop = rememberGalleryGlassBackdrop(!hasEditor && collagePhotos == null)
                 GalleryGlassBox(Modifier.fillMaxSize(), backdrop) {
                     if (showsAlbums && album == null && !showsRecentlyDeleted && !viewing) {
                         val albums by viewModel.albums.collectAsState()
@@ -442,6 +466,23 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                             onDragSelection = viewModel::setSelectedPhotos,
                             onSelectAll = viewModel::selectAllPhotos, onCancelSelection = viewModel::cancelSelection,
                             onDeleteSelected = { pendingDelete = content.photos.filter { it.uri in selectedUris } },
+                            onCollageSelected = {
+                                val byUri = content.photos.associateBy { it.uri }
+                                val ordered = selectedUris.mapNotNull { byUri[it] }
+                                val validPhotos = ordered.filterNot { it.isVideo }
+                                val skippedVideos = ordered.size - validPhotos.size
+                                when {
+                                    validPhotos.size < 2 -> Toast.makeText(context, "请至少选择 2 张照片进行拼图", Toast.LENGTH_SHORT).show()
+                                    validPhotos.size > 9 -> Toast.makeText(context, "最多支持 9 张照片拼图", Toast.LENGTH_SHORT).show()
+                                    else -> {
+                                        if (skippedVideos > 0) {
+                                            Toast.makeText(context, "已自动跳过 $skippedVideos 个视频", Toast.LENGTH_SHORT).show()
+                                        }
+                                        viewModel.cancelSelection()
+                                        collagePhotos = validPhotos
+                                    }
+                                }
+                            },
                             mediaManagementGranted = mediaManagementGranted,
                             onManageMedia = manageDeletion,
                             albumTitle = if (showsRecentlyDeleted) "最近删除" else album?.title,
@@ -454,8 +495,14 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                             onRestoreAll = { restoreItems(recentlyDeleted.items) },
                         )
                     }
-                    if (!viewing && !selecting && album == null && !showsRecentlyDeleted && !hasEditor) {
-                        GalleryHomeTabs(showsAlbums, { showsAlbums = it }, Modifier.align(Alignment.BottomCenter))
+                    // Keep bottom home tabs resident behind the photo viewer so returning to the grid never flashes.
+                    if (!selecting && album == null && !showsRecentlyDeleted && !hasEditor) {
+                        GalleryHomeTabs(
+                            albums = showsAlbums,
+                            onSelect = { showsAlbums = it },
+                            enabled = !viewing,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
                     }
                 }
                 if (viewing) viewerState.SaveableStateProvider(if (showsRecentlyDeleted) "recent-preview" else "preview") {
@@ -480,6 +527,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                         toneFull = toneFull.takeUnless { showsRecentlyDeleted },
                         masks = if (showsRecentlyDeleted) emptyMap() else masks,
                         filters = if (showsRecentlyDeleted) emptyMap() else filters,
+                        frames = if (showsRecentlyDeleted) emptyMap() else frames,
+                        loadedEditUris = if (showsRecentlyDeleted) emptySet() else loadedEditUris,
                         geometry = if (showsRecentlyDeleted) emptyMap() else geometry,
                         canPasteEdits = canPasteEdits,
                         onCopyEdits = viewModel::copyEdits,
@@ -564,14 +613,51 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     )
                 }
             }
-            if (editingPhoto != null && editingDecoded != null) PhotoEditorScreen(
+            collagePhotos?.let { selectedForCollage ->
+                CollageEditorScreen(
+                    initialPhotos = selectedForCollage,
+                    availablePhotos = gallery.photos,
+                    editsProvider = { photo -> viewModel.loadPhotoEditsForCollage(photo.uri) },
+                    frameRepository = galleryApp.collageFrames,
+                    exporter = collageExporter,
+                    onRequestExportPermission = ::requestCollageExportPermission,
+                    onSavedToGallery = { viewModel.rescan() },
+                    onClose = { collagePhotos = null },
+                )
+            }
+            val editingFrameExif by produceState<PhotoFrameExif?>(null, editingPhoto?.uri) {
+                val target = editingPhoto
+                value = if (target != null && !target.isVideo) {
+                    withContext(Dispatchers.IO) {
+                        PhotoFrameExif.readForPhoto(
+                            context = context,
+                            uriString = target.uri,
+                            takenAt = target.takenAt,
+                            sizeBytes = target.sizeBytes,
+                            lastModified = target.lastModified,
+                        )
+                    }
+                } else null
+            }
+            if (editingPhoto != null && editingDecoded != null) {
+                val editorHasColorEdits = (toneParams[editingPhoto.uri]?.isNeutral == false) ||
+                    masks[editingPhoto.uri].orEmpty().any { it.enabled && !it.tone.isNeutral } ||
+                    filters[editingPhoto.uri].hasEffect
+                val editorFrameBitmap = if (editorHasColorEdits) {
+                    toneFull?.takeIf { it.first == editorUri }?.second
+                        ?: tonePreview?.takeIf { it.first == editorUri }?.second ?: editingDecoded
+                } else {
+                    editingDecoded
+                }
+                PhotoEditorScreen(
                 photo = editingPhoto, decoded = editingDecoded,
-                frame = toneFull?.takeIf { it.first == editorUri }?.second
-                    ?: tonePreview?.takeIf { it.first == editorUri }?.second ?: editingDecoded,
+                frame = editorFrameBitmap,
                 tone = toneParams[editingPhoto.uri] ?: com.dcimgallery.raw.core.tone.ToneParams(),
                 layers = masks[editingPhoto.uri].orEmpty(),
                 geometry = geometry[editingPhoto.uri] ?: com.dcimgallery.raw.core.geometry.PhotoGeometry(),
                 filter = filters[editingPhoto.uri],
+                photoFrame = frames[editingPhoto.uri],
+                photoExif = editingFrameExif,
                 filterSource = filterPreviewSource?.takeIf { it.first == editorUri }?.second,
                 busy = editBusy,
                 onTone = { viewModel.setTone(editingPhoto.uri, it) },
@@ -579,6 +665,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 onGeometry = { viewModel.setGeometry(editingPhoto.uri, it) },
                 onSelectFilter = { viewModel.selectFilter(editingPhoto.uri, it) },
                 onFilterStrength = { id, strength -> viewModel.setFilterStrength(editingPhoto.uri, id, strength) },
+                onPhotoFrame = { viewModel.setPhotoFrame(editingPhoto.uri, it) },
                 onFinish = { save ->
                     if (save && viewModel.needsEditorSaveChoice()) showSaveOptions = true
                     else viewModel.finishEditing(save)
@@ -595,6 +682,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 onReset = viewModel::resetEditorEdits,
                 modifier = Modifier.behindPhotoSheet(editCopyReason != null || showSaveOptions),
             )
+            }
         }
         if (showSaveOptions && editingUri != null) {
             com.dcimgallery.raw.ui.theme.EditorDarkroomTheme {

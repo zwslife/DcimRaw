@@ -6,6 +6,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import com.dcimgallery.raw.core.frame.DefaultPhotoFrameWidthScale
+import com.dcimgallery.raw.core.frame.PhotoFrameCaptionMode
+import com.dcimgallery.raw.core.frame.PhotoFrameSelection
 import com.dcimgallery.raw.core.geometry.CropRect
 import com.dcimgallery.raw.core.geometry.PhotoGeometry
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -93,6 +96,14 @@ class PhotoEditStore(context: Context) {
             filter.optString("id").takeIf { it.isNotBlank() }?.let { id ->
                 FilterSelection(id, filter.optInt("strength", DefaultFilterStrength).coerceIn(0, 100))
             }
+        }, root.optJSONObject("frame")?.let { frame ->
+            frame.optString("id").takeIf { it.isNotBlank() }?.let { id ->
+                PhotoFrameSelection(
+                    id = id,
+                    widthScale = frame.optDouble("widthScale", DefaultPhotoFrameWidthScale.toDouble()).toFloat(),
+                    captionMode = PhotoFrameCaptionMode.fromId(frame.optString("captionMode", "full")),
+                ).normalized()
+            }
         })
     }.getOrNull()
 
@@ -105,9 +116,19 @@ class PhotoEditStore(context: Context) {
             refreshThumbnail(uri)
             return
         }
-        val root = JSONObject().put("version", 6).put("tone", toneJson(edits.tone))
+        val root = JSONObject().put("version", 7).put("tone", toneJson(edits.tone))
         edits.filter?.let { filter ->
             root.put("filter", JSONObject().put("id", filter.id).put("strength", filter.strength))
+        }
+        edits.frame?.let { frame ->
+            val norm = frame.normalized()
+            root.put(
+                "frame",
+                JSONObject()
+                    .put("id", norm.id)
+                    .put("widthScale", norm.widthScale.toDouble())
+                    .put("captionMode", norm.captionMode.id),
+            )
         }
         val geometry = edits.geometry.normalized()
         root.put("geometry", JSONObject().put("quarterTurns", geometry.quarterTurns)

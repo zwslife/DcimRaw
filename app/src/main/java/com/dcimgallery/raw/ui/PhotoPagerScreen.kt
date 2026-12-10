@@ -109,6 +109,9 @@ import com.dcimgallery.raw.core.coil.galleryThumbnail
 import com.dcimgallery.raw.core.coil.preferQuick
 import com.dcimgallery.raw.core.coil.videoPoster
 import com.dcimgallery.raw.core.exif.ExifInfo
+import com.dcimgallery.raw.core.frame.PhotoFrameExif
+import com.dcimgallery.raw.core.frame.PhotoFrameSelection
+import com.dcimgallery.raw.core.frame.hasEffect as hasFrameEffect
 import com.dcimgallery.raw.core.tone.ToneParams
 import com.dcimgallery.raw.core.tone.MaskLayer
 import com.dcimgallery.raw.core.tone.FilterSelection
@@ -176,6 +179,8 @@ internal fun PhotoPagerScreen(
     toneFull: Pair<String, Bitmap>?,
     masks: Map<String, List<MaskLayer>>,
     filters: Map<String, FilterSelection?>,
+    frames: Map<String, PhotoFrameSelection?>,
+    loadedEditUris: Set<String>,
     geometry: Map<String, PhotoGeometry>,
     canPasteEdits: Boolean,
     onCopyEdits: (String) -> Unit,
@@ -309,8 +314,15 @@ internal fun PhotoPagerScreen(
     LaunchedEffect(pagePhoto?.uri, canPrepareReturn) {
         if (canPrepareReturn) pagePhoto?.let { positionGallery(it.uri) }
     }
+    fun hasColorEdits(uri: String) = toneParams[uri]?.isNeutral == false ||
+        masks[uri].orEmpty().any { it.enabled && !it.tone.isNeutral } || filters[uri].hasEffect
     val quickPhoto = current?.takeIf { showingFilmstripPreview && it.uri != pagePhoto?.uri }
-    val previewPhoto = quickPhoto ?: pagePhoto?.takeIf { opening && decodedMap[it.uri] == null }
+    val pageNeedsEditedFallback = pagePhoto != null && !pagePhoto.isVideo && (
+        opening ||
+        pagePhoto.uri !in loadedEditUris ||
+        (hasColorEdits(pagePhoto.uri) && toneFull?.first != pagePhoto.uri && tonePreview?.first != pagePhoto.uri)
+    )
+    val previewPhoto = quickPhoto ?: pagePhoto?.takeIf { pageNeedsEditedFallback || decodedMap[it.uri] == null }
     val previewRevision = galleryPhotoRevision(previewPhoto?.uri.orEmpty())
     val stripFrame by produceState<FilmstripFrame?>(null, previewPhoto, pagePhoto?.uri, previewRevision, thumbnailEdge) {
         if (previewPhoto != null) {
@@ -395,8 +407,6 @@ internal fun PhotoPagerScreen(
     }
     // 调色会话：打开面板或已有调色参数且解码就绪时建立
     val curDecodedReady = !showingFilmstripPreview && current != null && decodedMap.containsKey(current.uri)
-    fun hasColorEdits(uri: String) = toneParams[uri]?.isNeutral == false ||
-        masks[uri].orEmpty().any { it.enabled && !it.tone.isNeutral } || filters[uri].hasEffect
     val hasCurrentEdits = current?.let { hasColorEdits(it.uri) } == true
     // Use the same edited frame as the photo, excluding the colored mask overlay.
     val histogramSource = current?.takeIf { !it.isVideo && showHistogram && !showingFilmstripPreview }?.let { photo ->
@@ -431,12 +441,23 @@ internal fun PhotoPagerScreen(
     }
 
     fun photoFrame(photo: PhotoEntity): Bitmap? {
+        if (!photo.isVideo) {
+            val editsLoaded = photo.uri in loadedEditUris
+            val colorEdited = hasColorEdits(photo.uri)
+            if (!editsLoaded && stripFrame?.uri == photo.uri) {
+                // Keep the already-edited cached thumbnail until PhotoEditStore finishes loading.
+                return null
+            }
+            if (colorEdited) {
+                val edited = toneFull?.takeIf { it.first == photo.uri }?.second
+                    ?: tonePreview?.takeIf { it.first == photo.uri }?.second
+                if (edited != null) return edited
+                // Never flash the raw unedited decoded bitmap while tone/filter is rendering.
+                if (stripFrame?.uri == photo.uri) return null
+            }
+        }
         val decoded = decodedMap[photo.uri]
-        val edited = if (hasColorEdits(photo.uri)) {
-            toneFull?.takeIf { it.first == photo.uri }?.second
-                ?: tonePreview?.takeIf { it.first == photo.uri }?.second
-        } else null
-        return edited ?: decoded ?: fallbackBitmaps[photo.uri] ?: arrivalBitmap?.takeIf { photo.uri == landing?.targetUri }
+        return decoded ?: fallbackBitmaps[photo.uri] ?: arrivalBitmap?.takeIf { photo.uri == landing?.targetUri }
     }
 
     fun viewerFrame(photo: PhotoEntity): ViewerPhotoFrame? {
@@ -918,15 +939,51 @@ internal fun PhotoPagerScreen(
                                 GalleryVideoSurface(playback, ratio, Modifier.fillMaxSize())
                             }
                             if (playback?.frameAvailable != true && source != null) {
-                                PhotoGeometryViewport(source, geometry[photo.uri] ?: PhotoGeometry(),
-                                    photo.displayName, Modifier.fillMaxSize(), alignment = previewAlignment)
+                                val activePhotoFrame = frames[photo.uri]
+                                val pagerFrameExif by produceState<PhotoFrameExif?>(
+                                    initialValue = captureResult?.takeIf { it.first.uri == photo.uri }?.second?.exif
+                                        ?.let { PhotoFrameExif.from(it, photo.takenAt) },
+                                    photo.uri,
+                                    activePhotoFrame.hasFrameEffect,
+                                    captureResult,
+                                ) {
+                                    if (!activePhotoFrame.hasFrameEffect) {
+                                        value = null
+                                        return@produceState
+                                    }
+                                    val cached = captureResult?.takeIf { it.first.uri == photo.uri }?.second?.exif
+                                    value = if (cached != null) {
+                                        PhotoFrameExif.from(cached, photo.takenAt)
+                                    } else {
+                                        withContext(Dispatchers.IO) {
+                                            PhotoFrameExif.readForPhoto(
+                                                context = context,
+                                                uriString = photo.uri,
+                                                takenAt = photo.takenAt,
+                                                sizeBytes = photo.sizeBytes,
+                                                lastModified = photo.lastModified,
+                                            )
+                                        }
+                                    }
+                                }
+                                PhotoFramedViewport(
+                                    bitmap = source,
+                                    geometry = geometry[photo.uri] ?: PhotoGeometry(),
+                                    frame = activePhotoFrame,
+                                    exif = pagerFrameExif,
+                                    description = photo.displayName,
+                                    modifier = Modifier.fillMaxSize(),
+                                    alignment = previewAlignment,
+                                )
                             } else if (playback?.frameAvailable != true) {
                                 Box(Modifier.fillMaxSize()) {
                                     stripFrame?.takeIf { it.uri == photo.uri }?.let { frame ->
                                         PhotoGeometryViewport(frame.bitmap, PhotoGeometry(),
                                             null, Modifier.fillMaxSize(), alignment = previewAlignment)
                                     }
-                                    if (!opening || photo.isVideo) key(previewAttempt) {
+                                    val allowRawAsyncFallback = photo.isVideo ||
+                                        (!opening && photo.uri in loadedEditUris && !hasColorEdits(photo.uri))
+                                    if (allowRawAsyncFallback) key(previewAttempt) {
                                         AsyncImage(
                                             model = previewRequest,
                                             onSuccess = { state ->
@@ -1023,6 +1080,15 @@ internal fun PhotoPagerScreen(
                     }
                 }
 
+            }
+
+            // Draw opening/return photo transition at the same z-layer as HorizontalPager
+            // (behind top bar and bottom filmstrip) so the photo never occludes and then un-occludes the filmstrip.
+            openingMotion?.let { AnimatedPhotoBounds(it) { openProgress.value } }
+            returnMotion?.let {
+                AnimatedPhotoBounds(it, opacity = { ((1f - returnProgress.value) * 5f).coerceAtMost(1f) }) {
+                    returnProgress.value
+                }
             }
 
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(safeBottom / 2)
@@ -1138,9 +1204,28 @@ internal fun PhotoPagerScreen(
                             videoTimeline?.let { VideoTimelineReadout(it, icons) }
                         }
                         if (photos.size > 1 || pagePhoto?.isVideo == true) {
+                            val centerAspectHint = remember(pagePhoto?.uri, openingMotion, stripFrame, decodedMap[pagePhoto?.uri], geometry[pagePhoto?.uri]) {
+                                val target = pagePhoto ?: return@remember null
+                                val motion = openingMotion
+                                val hintedRatio = when {
+                                    motion != null && motion.bitmap.width > 0 && motion.bitmap.height > 0 -> {
+                                        val (w, h) = motion.geometry.outputSize(motion.bitmap.width, motion.bitmap.height)
+                                        w.toFloat() / h.coerceAtLeast(1)
+                                    }
+                                    stripFrame?.uri == target.uri && stripFrame!!.bitmap.width > 0 && stripFrame!!.bitmap.height > 0 -> {
+                                        stripFrame!!.bitmap.width.toFloat() / stripFrame!!.bitmap.height
+                                    }
+                                    else -> decodedMap[target.uri]?.takeIf { it.width > 0 && it.height > 0 }?.let { bmp ->
+                                        val (w, h) = (geometry[target.uri] ?: PhotoGeometry()).outputSize(bmp.width, bmp.height)
+                                        w.toFloat() / h.coerceAtLeast(1)
+                                    }
+                                }
+                                hintedRatio?.let { target.uri to it }
+                            }
                             PhotoFilmstrip(photos, pagerState, pendingStripPage, decodedMap, thumbnailEdge,
                                 enabled = photos.size > 1 && !editBusy && !returning && !deleting && !quickDeleteMode && !landingMoving,
                                 timeline = videoTimeline,
+                                centerAspectHint = centerAspectHint,
                                 onTravel = { scrubPosition = it },
                                 onScrub = { scrubIndex = it }) { index ->
                                 if (index in photos.indices &&
@@ -1218,12 +1303,6 @@ internal fun PhotoPagerScreen(
                 )
             }
 
-            openingMotion?.let { AnimatedPhotoBounds(it) { openProgress.value } }
-            returnMotion?.let {
-                AnimatedPhotoBounds(it, opacity = { ((1f - returnProgress.value) * 5f).coerceAtMost(1f) }) {
-                    returnProgress.value
-                }
-            }
             if (opening || returning) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } })
 
             // Fixed in screen coordinates, so zooming/panning the image does not move the chart.
