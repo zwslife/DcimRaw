@@ -416,7 +416,9 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 val thumbnailEdge = with(density) {
                     GalleryThumbnail.bucket(((maxWidth - 6.dp) / GalleryColumnCount).roundToPx())
                 }
-                val backdrop = rememberGalleryGlassBackdrop(!viewing)
+                // Keep the gallery glass backdrop alive while viewing/returning so tab bar & top toolbar
+                // keep instant frosted glass on the first frame of returning to the grid.
+                val backdrop = rememberGalleryGlassBackdrop(!hasEditor && collagePhotos == null)
                 GalleryGlassBox(Modifier.fillMaxSize(), backdrop) {
                     if (showsAlbums && album == null && !showsRecentlyDeleted && !viewing) {
                         val albums by viewModel.albums.collectAsState()
