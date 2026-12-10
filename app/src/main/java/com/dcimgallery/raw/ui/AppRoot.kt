@@ -62,6 +62,7 @@ import com.dcimgallery.raw.core.exif.ExifInfo
 import com.dcimgallery.raw.core.exif.ExifReader
 import com.dcimgallery.raw.core.exif.PhotoPlaceIndex
 import com.dcimgallery.raw.core.frame.PhotoFrameExif
+import com.dcimgallery.raw.core.tone.hasEffect
 import com.dcimgallery.raw.core.raw.PhotoFormatProbe
 import com.dcimgallery.raw.core.raw.PhotoFileType
 import com.dcimgallery.raw.core.media.requiredMediaPermissions
@@ -265,6 +266,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val masks by viewModel.masks.collectAsState()
     val filters by viewModel.filters.collectAsState()
     val frames by viewModel.frames.collectAsState()
+    val loadedEditUris by viewModel.loadedEditUris.collectAsState()
     val filterPreviewSource by viewModel.filterPreviewSource.collectAsState()
     val geometry by viewModel.geometry.collectAsState()
     val editingUri by viewModel.editingUri.collectAsState()
@@ -524,6 +526,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                         masks = if (showsRecentlyDeleted) emptyMap() else masks,
                         filters = if (showsRecentlyDeleted) emptyMap() else filters,
                         frames = if (showsRecentlyDeleted) emptyMap() else frames,
+                        loadedEditUris = if (showsRecentlyDeleted) emptySet() else loadedEditUris,
                         geometry = if (showsRecentlyDeleted) emptyMap() else geometry,
                         canPasteEdits = canPasteEdits,
                         onCopyEdits = viewModel::copyEdits,
@@ -634,10 +637,19 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     }
                 } else null
             }
-            if (editingPhoto != null && editingDecoded != null) PhotoEditorScreen(
+            if (editingPhoto != null && editingDecoded != null) {
+                val editorHasColorEdits = (toneParams[editingPhoto.uri]?.isNeutral == false) ||
+                    masks[editingPhoto.uri].orEmpty().any { it.enabled && !it.tone.isNeutral } ||
+                    filters[editingPhoto.uri].hasEffect
+                val editorFrameBitmap = if (editorHasColorEdits) {
+                    toneFull?.takeIf { it.first == editorUri }?.second
+                        ?: tonePreview?.takeIf { it.first == editorUri }?.second ?: editingDecoded
+                } else {
+                    editingDecoded
+                }
+                PhotoEditorScreen(
                 photo = editingPhoto, decoded = editingDecoded,
-                frame = toneFull?.takeIf { it.first == editorUri }?.second
-                    ?: tonePreview?.takeIf { it.first == editorUri }?.second ?: editingDecoded,
+                frame = editorFrameBitmap,
                 tone = toneParams[editingPhoto.uri] ?: com.dcimgallery.raw.core.tone.ToneParams(),
                 layers = masks[editingPhoto.uri].orEmpty(),
                 geometry = geometry[editingPhoto.uri] ?: com.dcimgallery.raw.core.geometry.PhotoGeometry(),
@@ -668,6 +680,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 onReset = viewModel::resetEditorEdits,
                 modifier = Modifier.behindPhotoSheet(editCopyReason != null || showSaveOptions),
             )
+            }
         }
         if (showSaveOptions && editingUri != null) {
             com.dcimgallery.raw.ui.theme.EditorDarkroomTheme {
