@@ -4,6 +4,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -20,6 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
@@ -49,31 +52,81 @@ private val HomeTabHeight
 private val HomeTabGap = 4.dp
 
 @Composable
-internal fun GalleryHomeTabs(albums: Boolean, onSelect: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+internal fun GalleryHomeTabs(
+    albums: Boolean,
+    onSelect: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     val dark = LocalDarkAppearance.current
-    val ink = galleryControlInk(dark)
-    val accent = MaterialTheme.colorScheme.primary
-    val onAccent = MaterialTheme.colorScheme.onPrimary
+    // Warm luxury champagne-gold palette matching the brand golden theme in both light & dark modes.
+    val shellFill = if (dark) Color(0xFF1A1814) else Color(0xFFFCF9F0)
+    val shellStroke = if (dark) Color(0x47E6C468) else Color(0x45C99E32)
+    val idleInk = if (dark) Color(0xFFC8C2B4) else Color(0xFF5D5648)
+    val activeInk = Color(0xFF1A1404)
+    val activePillBrush = if (dark) {
+        Brush.verticalGradient(listOf(Color(0xFFFFE77A), Color(0xFFF3C73E)))
+    } else {
+        Brush.verticalGradient(listOf(Color(0xFFFFE574), Color(0xFFF0BE32)))
+    }
+    val activePillBorder = if (dark) Color(0x88FFF6C8) else Color(0x66C7961A)
+
     val position by animateFloatAsState(if (albums) 1f else 0f,
-        tween(255, easing = FastOutSlowInEasing), label = "照片和相册切换")
-    FloatingToolbar(modifier.navigationBarsPadding().padding(bottom = 8.dp).selectableGroup(),
-        fill = galleryControlFill(dark), horizontalInset = 0.dp, verticalInset = 0.dp) {
-        Box(Modifier.padding(4.dp)) {
-            Box(Modifier.offset { IntOffset(((HomeTabWidth + HomeTabGap) * position).roundToPx(), 0) }
-                .size(HomeTabWidth, HomeTabHeight).galleryGlass(accent.copy(alpha = .94f), insetHighlight = true))
+        tween(240, easing = FastOutSlowInEasing), label = "照片和相册切换")
+    FloatingToolbar(
+        modifier
+            .navigationBarsPadding()
+            .padding(bottom = 8.dp)
+            .selectableGroup(),
+        fill = shellFill,
+        horizontalInset = 0.dp,
+        verticalInset = 0.dp,
+    ) {
+        Box(
+            Modifier
+                .border(0.8.dp, shellStroke, CircleShape)
+                .padding(4.dp),
+        ) {
+            Box(
+                Modifier
+                    .offset { IntOffset(((HomeTabWidth + HomeTabGap) * position).roundToPx(), 0) }
+                    .size(HomeTabWidth, HomeTabHeight)
+                    .shadow(
+                        elevation = if (dark) 6.dp else 4.dp,
+                        shape = CircleShape,
+                        ambientColor = Color(0x55E5B82E),
+                        spotColor = Color(0x66D49E18),
+                    )
+                    .clip(CircleShape)
+                    .background(activePillBrush)
+                    .border(0.75.dp, activePillBorder, CircleShape),
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(HomeTabGap)) {
-                GalleryHomeTab("照片", StudioSymbol.Images, !albums, lerp(ink, onAccent, 1f - position)) { onSelect(false) }
-                GalleryHomeTab("相册", StudioSymbol.FolderOpen, albums, lerp(ink, onAccent, position)) { onSelect(true) }
+                GalleryHomeTab("照片", StudioSymbol.Images, !albums, lerp(idleInk, activeInk, 1f - position), enabled) {
+                    onSelect(false)
+                }
+                GalleryHomeTab("相册", StudioSymbol.FolderOpen, albums, lerp(idleInk, activeInk, position), enabled) {
+                    onSelect(true)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun GalleryHomeTab(label: String, symbol: StudioSymbol, selected: Boolean, foreground: Color, onClick: () -> Unit) {
+private fun GalleryHomeTab(
+    label: String,
+    symbol: StudioSymbol,
+    selected: Boolean,
+    foreground: Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
     Column(
-        Modifier.size(HomeTabWidth, HomeTabHeight).clip(CircleShape)
-            .studioPressable(selected = selected, onClick = onClick),
+        Modifier
+            .size(HomeTabWidth, HomeTabHeight)
+            .clip(CircleShape)
+            .studioPressable(enabled = enabled, selected = selected, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {

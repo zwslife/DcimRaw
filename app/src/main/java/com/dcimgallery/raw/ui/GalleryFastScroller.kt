@@ -104,6 +104,7 @@ internal fun GalleryFastScroller(
     dark: Boolean,
     top: Dp,
     bottom: Dp,
+    enabled: Boolean = true,
     onDraggingChanged: (Boolean) -> Unit,
 ) {
     val extent by remember(grid, photos.size) { derivedStateOf { grid.scrollExtent(photos.size) } }
@@ -183,7 +184,8 @@ internal fun GalleryFastScroller(
                         true
                     }
                 }
-                .pointerInput(grid, scrollExtent, travel) {
+                .pointerInput(grid, scrollExtent, travel, enabled) {
+                    if (!enabled) return@pointerInput
                     try {
                         awaitEachGesture {
                             val down = awaitFirstDown()

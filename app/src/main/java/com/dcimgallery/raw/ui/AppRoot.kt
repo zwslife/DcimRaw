@@ -491,8 +491,14 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                             onRestoreAll = { restoreItems(recentlyDeleted.items) },
                         )
                     }
-                    if (!viewing && !selecting && album == null && !showsRecentlyDeleted && !hasEditor) {
-                        GalleryHomeTabs(showsAlbums, { showsAlbums = it }, Modifier.align(Alignment.BottomCenter))
+                    // Keep bottom home tabs resident behind the photo viewer so returning to the grid never flashes.
+                    if (!selecting && album == null && !showsRecentlyDeleted && !hasEditor) {
+                        GalleryHomeTabs(
+                            albums = showsAlbums,
+                            onSelect = { showsAlbums = it },
+                            enabled = !viewing,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
                     }
                 }
                 if (viewing) viewerState.SaveableStateProvider(if (showsRecentlyDeleted) "recent-preview" else "preview") {

@@ -324,9 +324,11 @@ internal fun GridScreen(
                 }
             }
         }
-        if (interactive && !selecting && !deleting && recentlyDeleted == null) {
+        // Keep the fast scroller mounted in the scene while the viewer fades back so it never flashes in.
+        if (!selecting && !deleting && recentlyDeleted == null) {
             GalleryFastScroller(photos, gridState, dark,
                 top = topPadding + 3.dp, bottom = maxOf(37.dp, safeBottom + tabSpace + 14.dp),
+                enabled = interactive,
                 onDraggingChanged = { fastScrolling = it })
         }
         if (interactive && showSelectionActions) {

@@ -357,8 +357,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val editHistory: StateFlow<Pair<Boolean, Boolean>> = _editHistory
 
     fun editingGesture(active: Boolean) {
+        val wasActive = continuousEdit
         continuousEdit = active
         recordedGesture = false
+        if (wasActive && !active) {
+            editBaseline?.first?.let { uri ->
+                if (editSnapshot(uri).hasColorChanges && toneFull.value?.first != uri) {
+                    scheduleFullDisplayRefine(uri, delayMillis = 60L)
+                }
+            }
+        }
     }
 
     private fun publishEditHistory() {
@@ -607,6 +615,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (toneFull.value?.first == uri) toneFull.value = null
         if (tonePreview.value?.first == uri) tonePreview.value = null
         renderTonePreview(uri)
+        scheduleFullDisplayRefine(uri)
     }
 
     fun selectFilter(uri: String, id: String?) {
@@ -627,6 +636,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _filters.update { it + (uri to selection) }
         if (toneFull.value?.first == uri) toneFull.value = null
         renderTonePreview(uri)
+        scheduleFullDisplayRefine(uri, delayMillis = 120L)
     }
 
     private fun rememberFilterStrength(selection: FilterSelection?) {
@@ -641,6 +651,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _masks.update { it + (uri to layers) }
         if (toneFull.value?.first == uri) toneFull.value = null
         renderTonePreview(uri)
+        scheduleFullDisplayRefine(uri)
         saveEdits(uri)
     }
 
@@ -940,6 +951,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _toneParams.update { it + (uri to params) }
         if (toneFull.value?.first == uri) toneFull.value = null
         renderTonePreview(uri)
+        scheduleFullDisplayRefine(uri)
         saveEdits(uri)
     }
 
@@ -947,6 +959,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val toneMutex = Mutex()
     private val toneFullMutex = Mutex()
+    private var fullRefineJob: Job? = null
     private val previewMasks = MaskRenderCache()
     private val fullMasks = MaskRenderCache()
     private var toneHandle = 0L
@@ -986,6 +999,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         previewWidth = dims[0]
                         previewHeight = dims[1]
                         renderTonePreviewLocked(photo.uri)
+                        if (editSnapshot(photo.uri).hasColorChanges && toneFull.value?.first != photo.uri) {
+                            scheduleFullDisplayRefine(photo.uri, delayMillis = 100L)
+                        }
                     }
                 }
             }
@@ -1024,24 +1040,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else frame.recycle()
     }
 
+    /** 滑杆/滤镜操作停顿后自动在后台补渲全尺寸高清图，确保编辑页与预览页放大细节清晰。 */
+    private fun scheduleFullDisplayRefine(uri: String, delayMillis: Long = 180L) {
+        fullRefineJob?.cancel()
+        if (continuousEdit) return
+        if (!editSnapshot(uri).hasColorChanges) {
+            if (toneFull.value?.first == uri) toneFull.value = null
+            return
+        }
+        fullRefineJob = viewModelScope.launch {
+            delay(delayMillis)
+            if (continuousEdit) return@launch
+            if (editBaseline?.first != uri && currentPhotoUri != uri && toneHandleUri != uri) return@launch
+            renderToneFullDisplayByUri(uri, saveOnDisk = editBaseline?.first != uri)
+        }
+    }
+
     /** 调色面板关闭：全尺寸定稿渲染（大图恢复全画质）。 */
     fun renderToneFullDisplay(photo: PhotoEntity) {
-        val uri = photo.uri
-        saveEdits(uri, 0)
+        fullRefineJob?.cancel()
+        renderToneFullDisplayByUri(photo.uri, saveOnDisk = true)
+    }
+
+    private fun renderToneFullDisplayByUri(uri: String, saveOnDisk: Boolean) {
+        if (saveOnDisk) saveEdits(uri, 0)
         val edits = editSnapshot(uri)
         if (!edits.hasColorChanges) {
-            toneFull.value = null
+            if (toneFull.value?.first == uri) toneFull.value = null
             return
         }
         val src = _decodedMap.value[uri] ?: return
+        val onlyFilter = edits.tone.isNeutral && edits.masks.none { it.enabled && !it.tone.isNeutral }
         viewModelScope.launch(Dispatchers.Default) {
             // 全尺寸渲染只读 src，不占用预览会话锁，避免重新打开面板时被阻塞。
             toneFullMutex.withLock {
                 // 独立串行，避免多次完成操作同时分配多张全尺寸图片。
-                if (editSnapshot(uri) != edits || toneHandleUri != uri ||
-                    toneFull.value?.first == uri) return@withLock
-                val data = edits.tone.toRenderData()
-                val dst = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+                val stillActive = toneHandleUri == uri || _editingUri.value == uri || currentPhotoUri == uri
+                if (editSnapshot(uri) != edits || !stillActive || toneFull.value?.first == uri) return@withLock
+                val dst = if (onlyFilter) {
+                    src.copy(Bitmap.Config.ARGB_8888, true) ?: return@withLock
+                } else {
+                    Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+                }
                 var published = false
                 try {
                     val rendered = withContext(Dispatchers.IO) {
@@ -1050,15 +1090,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         try {
                             // 全尺寸补帧让出 CPU；拨盘实时预览保持正常优先级。
                             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                            RawDecoder.renderToneFull(src, data.matrix, data.lut, data.hsl, data.effects, dst) &&
-                                fullMasks.apply(dst, edits.masks) && galleryApp.cubeLuts.apply(dst, edits.filter)
+                            if (onlyFilter) {
+                                galleryApp.cubeLuts.apply(dst, edits.filter)
+                            } else {
+                                val data = edits.tone.toRenderData()
+                                RawDecoder.renderToneFull(src, data.matrix, data.lut, data.hsl, data.effects, dst) &&
+                                    fullMasks.apply(dst, edits.masks) && galleryApp.cubeLuts.apply(dst, edits.filter)
+                            }
                         } finally {
                             Process.setThreadPriority(previousPriority)
                         }
                     }
                     if (rendered) {
                         withContext(Dispatchers.Main.immediate) {
-                            if (editSnapshot(uri) == edits && toneHandleUri == uri) {
+                            val activeNow = toneHandleUri == uri || _editingUri.value == uri || currentPhotoUri == uri
+                            if (editSnapshot(uri) == edits && activeNow) {
                                 toneFull.value = uri to dst
                                 published = true
                             }
