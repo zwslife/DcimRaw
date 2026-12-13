@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.dcimgallery.raw.GalleryApp
 import com.dcimgallery.raw.core.frame.PhotoFrameExif
 import com.dcimgallery.raw.core.frame.PhotoFrameSelection
@@ -544,6 +545,7 @@ internal fun PhotoEditorScreen(
                     Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                         .height(46.dp)
                         .graphicsLayer {
@@ -610,21 +612,7 @@ internal fun PhotoEditorScreen(
 
                 // ======== Layer 2 + Layer 3 + Layer 4: Full-Bleed Canvas & Floating Overlays ========
                 Box(Modifier.fillMaxWidth().weight(1f)) {
-                    if (isCropActive) {
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .then(measurePreview)
-                                .graphicsLayer { alpha = if (entering || returning) 0f else 1f }
-                        ) {
-                            CropCanvasLayer(
-                                controller = cropController,
-                                bitmap = displayedFrame,
-                                geometry = displayedGeometry,
-                                onChange = onGeometry,
-                            )
-                        }
-                    } else {
+                    if (!isCropActive) {
                         Box(
                             Modifier
                                 .fillMaxSize()
@@ -737,7 +725,7 @@ internal fun PhotoEditorScreen(
                         visible = topBanner != null,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(180)),
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+                        modifier = Modifier.align(Alignment.TopCenter).zIndex(1f).padding(top = 10.dp),
                     ) {
                         Text(
                             topBanner.orEmpty(),
@@ -752,12 +740,23 @@ internal fun PhotoEditorScreen(
                         )
                     }
 
-                    // --- Bottom Floating Stack inside Canvas: Scope Popup + Layer 3 Contextual Bar + Layer 4 Floating Deck ---
-                    Column(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .graphicsLayer { alpha = editorChromeAlpha() * deckVisibilityAlpha },
+                    // Only crop shares layout space with the tools. Other tabs keep their full-bleed canvas.
+                    EditorToolStack(
+                        isCropActive = isCropActive,
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                        toolsAlpha = { editorChromeAlpha() * deckVisibilityAlpha },
+                        cropPreview = { available ->
+                            CropCanvasLayer(
+                                controller = cropController,
+                                bitmap = displayedFrame,
+                                geometry = displayedGeometry,
+                                onChange = onGeometry,
+                                modifier = available
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .then(measurePreview)
+                                    .graphicsLayer { alpha = if (entering || returning) 0f else 1f },
+                            )
+                        },
                     ) {
                         AnimatedVisibility(
                             visible = showScopePopup && !isCropActive && !nav.isMaskRangeMode && !chromeSuppressed && !cleanFullscreen,
@@ -1894,6 +1893,32 @@ internal fun PhotoEditorScreen(
             }
             returnMotion?.let { active ->
                 AnimatedPhotoBounds(active, progress = returnProgress)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorToolStack(
+    isCropActive: Boolean,
+    modifier: Modifier,
+    toolsAlpha: () -> Float,
+    cropPreview: @Composable (Modifier) -> Unit,
+    tools: @Composable ColumnScope.() -> Unit,
+) {
+    val deck = Modifier.graphicsLayer { alpha = toolsAlpha() }
+    BoxWithConstraints(modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+        // Measure the ruler first. On short, wide screens keep the full height for crop handles.
+        if (isCropActive && maxHeight < 280.dp && maxWidth >= 520.dp) {
+            val rulerWidth = (maxWidth * .42f).coerceIn(260.dp, 360.dp)
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                cropPreview(Modifier.weight(1f))
+                Column(Modifier.width(rulerWidth).then(deck), content = tools)
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                if (isCropActive) cropPreview(Modifier.weight(1f))
+                Column(Modifier.fillMaxWidth().then(deck), content = tools)
             }
         }
     }

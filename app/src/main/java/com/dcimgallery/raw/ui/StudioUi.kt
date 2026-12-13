@@ -128,6 +128,11 @@ internal fun StudioPillButton(label: String, onClick: () -> Unit, modifier: Modi
 }
 
 enum class StudioSymbol(val resource: Int, val toolbarResource: Int = resource) {
+    AlbumStack(R.drawable.album_stack),
+    AlbumBook(R.drawable.album_book),
+    AlbumPicture(R.drawable.album_picture),
+    AlbumSearch(R.drawable.album_search),
+    AlbumLocation(R.drawable.album_location),
     ArrowLeft(R.drawable.studio_arrow_left, R.drawable.studio_arrow_left_bold),
     ChartNoAxesColumn(R.drawable.studio_chart_no_axes_column, R.drawable.studio_chart_no_axes_column_bold),
     Info(R.drawable.studio_info, R.drawable.studio_info_bold),

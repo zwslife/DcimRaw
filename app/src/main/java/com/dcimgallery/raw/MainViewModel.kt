@@ -11,6 +11,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dcimgallery.raw.core.coil.GalleryThumbnail
@@ -18,6 +22,7 @@ import com.dcimgallery.raw.core.coil.PreviewCache
 import com.dcimgallery.raw.core.raw.DecodedCache
 import com.dcimgallery.raw.core.raw.PhotoOverwriteResult
 import com.dcimgallery.raw.core.collage.CollageExporter
+import com.dcimgallery.raw.core.frame.PhotoFrameExif
 import com.dcimgallery.raw.core.frame.PhotoFrameCatalog
 import com.dcimgallery.raw.core.frame.PhotoFrameSelection
 import com.dcimgallery.raw.core.frame.hasEffect as hasFrameEffect
@@ -31,6 +36,7 @@ import com.dcimgallery.raw.core.tone.FilterCatalog
 import com.dcimgallery.raw.core.tone.FilterSelection
 import com.dcimgallery.raw.core.tone.MaskLayer
 import com.dcimgallery.raw.core.tone.MaskRenderCache
+import com.dcimgallery.raw.core.tone.render
 import com.dcimgallery.raw.core.tone.PhotoEdits
 import com.dcimgallery.raw.core.tone.hasColorChanges
 import com.dcimgallery.raw.core.tone.hasEffect
@@ -41,18 +47,24 @@ import com.dcimgallery.raw.data.repo.PhotoRepository
 import com.dcimgallery.raw.core.media.PhotoDeletion
 import com.dcimgallery.raw.core.media.usesSystemTrash
 import com.dcimgallery.raw.core.media.LocalMediaAccess
+import com.dcimgallery.raw.core.media.canReadPhotoLocation
 import com.dcimgallery.raw.core.media.localMediaAccess
 import com.dcimgallery.raw.core.media.nextPreviewAfterDeletion
 import com.dcimgallery.raw.data.db.isVideo
 import com.dcimgallery.raw.data.scan.AlbumFilter
+import com.dcimgallery.raw.data.scan.GalleryAlbums
+import com.dcimgallery.raw.data.scan.PhotoCitySource
 import com.dcimgallery.raw.data.scan.TrashedPhoto
 import com.dcimgallery.raw.data.scan.galleryAlbums
-import com.dcimgallery.raw.data.scan.includes
+import com.dcimgallery.raw.data.scan.cityAlbumCards
+import com.dcimgallery.raw.data.scan.contents
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.collectLatest
 import com.dcimgallery.raw.core.geometry.PhotoGeometry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -85,6 +97,15 @@ internal data class RecentlyDeletedState(
     val loading: Boolean = true,
     val failed: Boolean = false,
 )
+internal class AlbumDraft(val source: String) {
+    var name by mutableStateOf("")
+    var picking by mutableStateOf(false)
+    var favoritesOnly by mutableStateOf(false)
+    val uris = mutableStateListOf<String>()
+    var saving by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+}
+
 internal class GallerySelection(val album: AlbumFilter? = null)
 
 internal data class GalleryContent(
@@ -128,8 +149,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var previewForward = true
     private val _previewDeletionLanding = MutableStateFlow<PreviewDeletionLanding?>(null)
     internal val previewDeletionLanding = _previewDeletionLanding.asStateFlow()
-    private val _pendingQuickDeletes = MutableStateFlow<Set<String>>(emptySet())
-    private val quickDeleteQueue = Channel<PhotoEntity>(Channel.UNLIMITED)
 
     private val mediaAccess = MutableStateFlow(LocalMediaAccess())
     internal val localMediaPermissions = mediaAccess.asStateFlow()
@@ -140,17 +159,112 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     private val sourcePhotos =
-        combine(repository.photos, _gallerySource, mediaAccess, _pendingQuickDeletes) { list, source, access, hidden ->
+        combine(repository.photos, _gallerySource, mediaAccess) { list, source, access ->
             val active = source ?: if (access.any) "local" else "external"
             list.filter { item ->
-                item.uri !in hidden &&
-                    item.source == active &&
+                item.source == active &&
                     (active != "local" || if (item.isVideo) access.videos else access.photos)
             }
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    internal val albums = combine(sourcePhotos, favoriteUris, ::galleryAlbums)
-        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), galleryAlbums(emptyList(), emptySet()))
+    private val _treeUri = MutableStateFlow(SafManager.persistedUri(app))
+    private val albumSource get() = if (usesLocalSource) "local" else _treeUri.value.toString()
+    private val savedAlbums = combine(_gallerySource, mediaAccess, _treeUri) { source, access, tree ->
+        if (source == "local" || (source == null && access.any)) "local" else tree.toString()
+    }.distinctUntilChanged().flatMapLatest(repository::savedAlbums)
+
+    private val originalPhotoLocation = MutableStateFlow(false)
+    private val selectedPhotosSynced = MutableStateFlow(false)
+    private val citySources = combine(mediaAccess, originalPhotoLocation, selectedPhotosSynced, _treeUri) { access, granted, synced, tree ->
+        buildList {
+            if (granted && access.photos && (access.allPhotos || synced)) add(PhotoCitySource("local"))
+            if (tree != null) add(PhotoCitySource("external", "${tree.toString().trimEnd('/')}/document/"))
+        }
+    }.distinctUntilChanged()
+    private val activeCitySource = combine(_gallerySource, mediaAccess, citySources) { source, access, sources ->
+        val active = source ?: if (access.any) "local" else "external"
+        sources.firstOrNull { it.source == active }
+    }.distinctUntilChanged()
+    private val indexingCitySource = MutableStateFlow<PhotoCitySource?>(null)
+    private val cityCovers = activeCitySource.flatMapLatest { source ->
+        if (source == null) flowOf(emptyList()) else repository.cityCovers(source)
+    }
+    private val loadingCities = combine(activeCitySource, indexingCitySource) { source, indexing ->
+        source != null && source == indexing
+    }
+
+    // Publishing built-in cards before Room returns would anchor the grid to “全部”
+    // and scroll past the user's albums on first open.
+    private val basicAlbums = combine(sourcePhotos, favoriteUris, savedAlbums, ::galleryAlbums)
+    internal val albums = combine(basicAlbums, cityCovers, loadingCities) { basic, covers, loading ->
+        basic.copy(locations = cityAlbumCards(covers), loadingLocations = loading)
+    }
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000),
+            GalleryAlbums(emptyList(), emptyList()))
+
+    private suspend fun maintainCityIndex() {
+        citySources.collectLatest { sources ->
+            if (sources.isEmpty()) return@collectLatest
+            repository.observePhotoChanges().conflate().collect {
+                for (source in sources) {
+                    try {
+                        repository.indexCities(source) { indexingCitySource.value = source }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A failed pass leaves existing results usable and can retry on a later sync.
+                    } finally {
+                        indexingCitySource.value = null
+                    }
+                }
+            }
+        }
+    }
+
+    internal var albumDraft by mutableStateOf<AlbumDraft?>(null)
+        private set
+    internal var createdAlbum by mutableStateOf<Long?>(null)
+        private set
+
+    internal fun beginAlbum() {
+        if (albumDraft == null) albumDraft = AlbumDraft(albumSource)
+    }
+
+    internal fun cancelAlbum() {
+        if (albumDraft?.saving != true) albumDraft = null
+    }
+
+    internal fun albumShown() { createdAlbum = null }
+
+    internal fun saveAlbum() {
+        val draft = albumDraft ?: return
+        if (draft.saving || draft.uris.isEmpty() || draft.name.isBlank()) return
+        draft.saving = true
+        viewModelScope.launch {
+            try {
+                val uris = draft.uris.toList()
+                val available = withContext(Dispatchers.Default) {
+                    sourcePhotos.value.filterNot { it.isVideo }.mapTo(HashSet()) { it.uri }
+                }
+                if (draft.source != albumSource || !available.containsAll(uris)) {
+                    draft.uris.retainAll(available)
+                    draft.error = "部分照片已不可用，请重新选择"
+                    return@launch
+                }
+                createdAlbum = repository.createAlbum(draft.source, draft.name.trim(), uris)
+                albumDraft = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: android.database.sqlite.SQLiteConstraintException) {
+                draft.error = "已有同名相册，请换个名称"
+                draft.picking = false
+            } catch (_: Exception) {
+                draft.error = "创建失败，请重试"
+            } finally {
+                draft.saving = false
+            }
+        }
+    }
 
     internal fun selectAlbum(filter: AlbumFilter?) {
         if (_galleryContent.value.album == filter || _deleting.value) return
@@ -174,10 +288,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun observeGalleryContent() {
         val selection = galleryContent.map { it.selection }.distinctUntilChanged()
-        combine(sourcePhotos, selection, favoriteUris) { list, request, favorites ->
+        selection.flatMapLatest { request ->
             val filter = request.album
-            val photos = if (filter == null) list else list.filter { filter.includes(it, favorites) }
-            GalleryContent(request, photos)
+            val photos = if (filter is AlbumFilter.City) {
+                activeCitySource.flatMapLatest { source ->
+                    if (source == null) flowOf(emptyList()) else repository.cityPhotos(source, filter.title)
+                }
+            } else combine(sourcePhotos, favoriteUris) { list, favorites ->
+                filter?.contents(list, favorites) ?: list
+            }
+            photos.map { GalleryContent(request, it) }
         }.flowOn(Dispatchers.Default).conflate().collect { content ->
             // Filtering runs off the main thread. A completed result can arrive after navigation.
             if (content.selection === _galleryContent.value.selection) {
@@ -263,7 +383,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         for (item in changed) {
                             val uri = destinations.getValue(item.photo.uri)
                             if (uri != item.originalUri) {
-                                repository.transferFavorite(item.originalUri, uri)
+                                repository.transferPhotoReferences(item.originalUri, uri)
                                 withContext(Dispatchers.IO) {
                                     editStore.load(item.originalUri)?.let { editStore.save(uri, it) }
                                 }
@@ -296,7 +416,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 已授权的外接盘目录树（可能暂时未挂载） */
-    private val _treeUri = MutableStateFlow(SafManager.persistedUri(app))
     val treeUri: StateFlow<Uri?> = _treeUri
 
     private val _directoryError = MutableStateFlow<String?>(null)
@@ -763,7 +882,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         checkMediaPermission()
         viewModelScope.launch { observeGalleryContent() }
-        viewModelScope.launch { processQuickDeleteQueue() }
+        viewModelScope.launch { maintainCityIndex() }
         registerMediaObserver()
         observeExternal()
         rescan()
@@ -785,7 +904,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             delay(350)
             if (_deleting.value) return@launch
             try {
-                repository.syncLocal()
+                syncLocal()
                 // The same file may also be visible through an authorized directory URI.
                 if (_treeUri.value != null) requestExternalSync()
             }
@@ -844,7 +963,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun checkMediaPermission() {
-        mediaAccess.value = localMediaAccess(getApplication())
+        val access = localMediaAccess(galleryApp)
+        if (access != mediaAccess.value) selectedPhotosSynced.value = false
+        mediaAccess.value = access
+        originalPhotoLocation.value = canReadPhotoLocation(galleryApp)
+    }
+
+    private suspend fun syncLocal(onProgress: (Int) -> Unit = {}) {
+        repository.syncLocal(onProgress)
+        selectedPhotosSynced.value = true
     }
 
     fun onMediaPermissionResult() {
@@ -905,7 +1032,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val onProgress = { found: Int ->
                     if (scanGeneration == generation) _scanFound.value = found
                 }
-                if (tree == null) repository.syncLocal(onProgress)
+                if (tree == null) syncLocal(onProgress)
                 else {
                     repository.syncDirectory(tree, onProgress)
                     if (scanGeneration == generation) _directoryError.value = null
@@ -955,6 +1082,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** All photo sources use the same decoded bitmap and editing pipeline. */
     fun ensureDecoded(photo: PhotoEntity) {
         if (!photo.isVideo) decodePhoto(photo.uri)
+    }
+
+    // Read the original through the pager's decoder and CR3 cache. Keep this
+    // cancellable and local to the ticket instead of scheduling a pager job
+    // for every transient card or replacing the pager's active editing state.
+    private val ticketDecode = Mutex()
+
+    internal suspend fun ticketOriginal(photo: PhotoEntity, displayEdge: Int): Bitmap? {
+        if (photo.isVideo) return null
+        val uri = photo.uri
+        val edits = if (uri in _loadedEditUris.value) editSnapshot(uri)
+            else withContext(Dispatchers.IO) { editStore.load(uri) }
+        return ticketDecode.withLock {
+            val original = _decodedMap.value[uri] ?: rawRepository.decode(uri) ?: return@withLock null
+            withContext(Dispatchers.Default) {
+                // Bound the GPU upload, not the source decode. The repository owns
+                // the full bitmap and may reuse it immediately on pinch-out.
+                val scale = minOf(1f, displayEdge.toFloat() / maxOf(original.width, original.height))
+                val source = if (scale == 1f) original else Bitmap.createScaledBitmap(original,
+                    (original.width * scale).toInt().coerceAtLeast(1),
+                    (original.height * scale).toInt().coerceAtLeast(1), true)
+                ensureActive()
+                val rendered = if (edits != null && edits.hasVisibleChanges) {
+                    val exif = if (edits.frame.hasFrameEffect) withContext(Dispatchers.IO) {
+                        PhotoFrameExif.readForPhoto(galleryApp, uri, takenAt = photo.takenAt,
+                            sizeBytes = photo.sizeBytes, lastModified = photo.lastModified)
+                    } else null
+                    edits.render(source, galleryApp.cubeLuts, galleryApp.photoFrameAssets, exif)
+                } else source
+                ensureActive()
+                rendered.prepareToDraw()
+                rendered
+            }
+        }
     }
 
     private fun decodePhoto(uri: String): Job? {
@@ -1269,66 +1430,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Optimistically removes a quick-deleted photo on the main thread so the pager slides with zero flicker. */
-    fun stageQuickDelete(photo: PhotoEntity, targetUri: String?) {
-        _pendingQuickDeletes.update { it + photo.uri }
-        val remaining = _galleryContent.value.photos.filterNot { it.uri == photo.uri }
-        _galleryContent.update { it.copy(photos = remaining) }
-        _selectedUris.update { it - photo.uri }
-        updatePreviewPhoto(targetUri)
-        settledPhotoUri = targetUri
-        selectedIndex.value = if (targetUri == null) -1 else remaining.indexOfFirst { it.uri == targetUri }
-    }
-
-    /** Queues actual file + DB deletion asynchronously AFTER the quick-delete animation finishes (silent, no toast). */
-    fun commitQuickDeleteAsync(photo: PhotoEntity) {
-        _pendingQuickDeletes.update { it + photo.uri }
-        quickDeleteQueue.trySend(photo)
-    }
-
-    private suspend fun processQuickDeleteQueue() {
-        for (photo in quickDeleteQueue) {
-            var removed = false
+    internal fun addFavorites(uris: List<String>) {
+        viewModelScope.launch {
             try {
-                scanJob?.cancelAndJoin()
-                mediaSyncJob?.cancelAndJoin()
-                externalSyncJob?.cancelAndJoin()
-                _scanning.value = false
-                val report = PhotoDeletion(getApplication()).delete(listOf(photo), ::authorizeDeletion) { deleted ->
-                    val systemTrash = if (photo.uri in deleted && photo.usesSystemTrash()) setOf(photo.uri) else emptySet()
-                    repository.remove(deleted, systemTrash)
-                    removed = photo.uri in deleted
-                    _selectedUris.update { it - deleted }
-                    clearDeletedPhotoCaches(listOf(photo).filter { it.uri in deleted })
-                }
-                if (!removed) {
-                    _pendingQuickDeletes.update { it - photo.uri }
-                    if (report.failed.isNotEmpty()) {
-                        toast.value = "未能删除，请检查删除授权或目录写入权限"
-                    }
-                }
+                repository.addFavorites(uris)
             } catch (cancelled: CancellationException) {
-                _pendingQuickDeletes.update { it - photo.uri }
                 throw cancelled
             } catch (_: Exception) {
-                _pendingQuickDeletes.update { it - photo.uri }
-                toast.value = "删除未完成，请稍后重试"
-            } finally {
-                _deleteAuthorization.value = null
-                deleteConsent = null
-                if (removed) {
-                    val uri = photo.uri
-                    viewModelScope.launch {
-                        withTimeoutOrNull(1_200) {
-                            repository.photos.first { list -> list.none { it.uri == uri } }
-                        }
-                        _pendingQuickDeletes.update { it - uri }
-                    }
-                }
-                if (quickDeleteQueue.isEmpty) {
-                    refreshRecentlyDeleted()
-                    requestLocalSync()
-                }
+                toast.value = "无法更新收藏"
             }
         }
     }

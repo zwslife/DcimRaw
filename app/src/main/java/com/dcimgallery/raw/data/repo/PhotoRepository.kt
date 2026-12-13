@@ -1,14 +1,19 @@
 package com.dcimgallery.raw.data.repo
 
 import android.net.Uri
+import androidx.room.invalidationTrackerFlow
 import androidx.room.withTransaction
 import com.dcimgallery.raw.GalleryApp
 import com.dcimgallery.raw.core.media.PrivatePhotoTrash
 import com.dcimgallery.raw.data.db.FavoritePhoto
+import com.dcimgallery.raw.data.db.SavedAlbum
+import com.dcimgallery.raw.data.db.AlbumPhoto
 import com.dcimgallery.raw.data.db.PhotoEntity
 import com.dcimgallery.raw.data.db.TrashedPhotoId
 import com.dcimgallery.raw.data.scan.LocalMediaScanner
 import com.dcimgallery.raw.data.scan.MediaScanner
+import com.dcimgallery.raw.data.scan.PhotoCityIndex
+import com.dcimgallery.raw.data.scan.PhotoCitySource
 import com.dcimgallery.raw.data.scan.TrashedPhoto
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.Dispatchers
@@ -23,9 +28,29 @@ class PhotoRepository(private val app: GalleryApp) {
     private val externalScanner = MediaScanner(app)
     private val localScanner = LocalMediaScanner(app)
     private val indexing = Mutex()
+    private val cityIndex = PhotoCityIndex(app, app.db)
 
     val photos: Flow<List<PhotoEntity>> = dao.observeAll()
     val favorites = app.db.favoritePhotoDao().observeUris()
+    fun savedAlbums(source: String) = app.db.albumDao().observe(source)
+    internal fun observePhotoChanges() = app.db.invalidationTrackerFlow("photos")
+    internal fun cityCovers(source: PhotoCitySource) = app.db.photoCityDao().observeCovers(source.source, source.uriPrefix)
+    internal fun cityPhotos(source: PhotoCitySource, city: String) =
+        app.db.photoCityDao().observeCity(source.source, source.uriPrefix, city)
+    internal suspend fun indexCities(source: PhotoCitySource, onReading: () -> Unit) = cityIndex.scan(source, onReading)
+
+    suspend fun createAlbum(source: String, name: String, uris: List<String>) = app.db.withTransaction {
+        require(name.isNotBlank() && uris.isNotEmpty())
+        val albums = app.db.albumDao()
+        val id = albums.insert(SavedAlbum(source = source, title = name))
+        albums.insertPhotos(uris.mapIndexed { index, uri -> AlbumPhoto(id, index, uri) })
+        id
+    }
+
+    suspend fun addFavorites(uris: List<String>) = app.db.withTransaction {
+        val favorites = app.db.favoritePhotoDao()
+        uris.forEach { favorites.add(FavoritePhoto(it)) }
+    }
 
     suspend fun updateFavorite(uri: String, addOnly: Boolean) = app.db.withTransaction {
         val favorites = app.db.favoritePhotoDao()
@@ -48,8 +73,10 @@ class PhotoRepository(private val app: GalleryApp) {
         }
     }
 
-    suspend fun transferFavorite(original: String, restored: String) = app.db.withTransaction {
-        if (original != restored && app.db.favoritePhotoDao().remove(original) > 0) {
+    suspend fun transferPhotoReferences(original: String, restored: String) = app.db.withTransaction {
+        if (original == restored) return@withTransaction
+        app.db.albumDao().transfer(original, restored)
+        if (app.db.favoritePhotoDao().remove(original) > 0) {
             app.db.favoritePhotoDao().add(FavoritePhoto(restored))
         }
     }

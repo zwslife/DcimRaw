@@ -15,6 +15,11 @@ internal object PhotoPlaceIndex {
     private val nearbyThreshold = cos(35.0 / 6371.0)
     @Volatile private var places: List<Place>? = null
 
+    fun city(context: Context, coordinates: PhotoCoordinates): String? =
+        label(context, coordinates, includeDistrict = false)?.let {
+            PhotoDistrictIndex.cityName(context, coordinates, it)
+        }
+
     fun label(context: Context, coordinates: PhotoCoordinates, includeDistrict: Boolean = true): String? {
         PhotoDistrictIndex.label(context, coordinates)?.let { return if (includeDistrict) it else it.substringBefore('-') }
         val target = point(coordinates.latitude, coordinates.longitude)

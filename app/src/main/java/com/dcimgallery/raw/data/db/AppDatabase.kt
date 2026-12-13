@@ -101,12 +101,15 @@ interface PhotoDao {
     suspend fun count(): Int
 }
 
-@Database(entities = [PhotoEntity::class, PhotoFormatEntity::class, FavoritePhoto::class, TrashedPhotoId::class],
-    version = 7, exportSchema = false)
+@Database(entities = [PhotoEntity::class, PhotoFormatEntity::class, FavoritePhoto::class, TrashedPhotoId::class,
+    SavedAlbum::class, AlbumPhoto::class, PhotoCityEntity::class],
+    version = 9, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun photoDao(): PhotoDao
+    abstract fun albumDao(): AlbumDao
     abstract fun photoFormatDao(): PhotoFormatDao
+    abstract fun photoCityDao(): PhotoCityDao
     abstract fun favoritePhotoDao(): FavoritePhotoDao
     abstract fun trashedPhotoDao(): TrashedPhotoDao
 
@@ -148,13 +151,29 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE albums (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, nameKey TEXT NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX index_albums_source_nameKey ON albums(source, nameKey)")
+                db.execSQL("CREATE TABLE album_photos (albumId INTEGER NOT NULL, position INTEGER NOT NULL, uri TEXT NOT NULL, PRIMARY KEY(albumId, position))")
+            }
+        }
+
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE photo_cities (uri TEXT NOT NULL PRIMARY KEY, sizeBytes INTEGER NOT NULL, lastModified INTEGER NOT NULL, city TEXT, FOREIGN KEY(uri) REFERENCES photos(uri) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE INDEX index_photo_cities_city ON photo_cities(city)")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "dcimraw.db",
-                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+                    MIGRATION_7_8, MIGRATION_8_9)
                     .fallbackToDestructiveMigration().build().also { instance = it }
             }
     }

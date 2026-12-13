@@ -92,6 +92,7 @@ internal fun GridScreen(
     onMediaAccess: (() -> Unit)?,
     onVideoAccess: (() -> Unit)?,
     selecting: Boolean, selectedUris: Set<String>, deleting: Boolean, originalMedia: Boolean,
+    deletionPrompt: Boolean,
     favoriteUris: Set<String>,
     onBeginSelection: (String?) -> Unit, onToggleSelection: (String) -> Unit,
     onDragSelection: (Set<String>) -> Unit,
@@ -101,6 +102,7 @@ internal fun GridScreen(
     albumTitle: String? = null, onBackToAlbums: (() -> Unit)? = null,
     loadingAlbum: Boolean = false,
     homeTabs: Boolean = true,
+    albumMotion: AlbumTransition? = null,
     recentlyDeleted: RecentlyDeletedState? = null,
     onRetryRecentlyDeleted: () -> Unit = {},
     onPurgeAll: () -> Unit = {},
@@ -120,7 +122,12 @@ internal fun GridScreen(
     BackHandler(interactive && selecting) { if (!deleting) cancelSelection() }
     val covered = if (interactive) Modifier else Modifier.clearAndSetSemantics { invisibleToUser() }
     val dark = LocalDarkAppearance.current
-    val surface = if (dark) Color(0xFF1B1C20) else Color(0xFFF8F8FA)
+    val detail = albumTitle != null
+    val surface = when {
+        detail -> AlbumPaper
+        dark -> Color(0xFF1B1C20)
+        else -> Color(0xFFF8F8FA)
+    }
     val tileBackground = if (dark) Color(0xFF37383E) else Color(0xFFEDEDF0)
     val capsule = galleryControlFill(dark)
     val icons = galleryControlInk(dark)
@@ -135,12 +142,18 @@ internal fun GridScreen(
         else -> 0.dp
     }
     val density = LocalDensity.current
-    val titleFont = if (selecting) 18.sp else 34.sp
-    val titleLine = if (selecting) 21.6.sp else 40.8.sp
+    val titleFont = when {
+        selecting -> 18.sp
+        detail -> 22.sp
+        else -> 34.sp
+    }
+    val titleLine = titleFont * 1.2f
     var titleHeight by remember(selecting, density) { mutableIntStateOf(with(density) { titleLine.roundToPx() }) }
-    val topPadding = safeTop + GalleryHeaderHeight + if (recentlyDeleted == null) GallerySummaryHeight else 0.dp
+    val headerHeight = if (detail) 72.dp else GalleryHeaderHeight
+    val showSummary = !detail || (!localSource && directoryError != null && recentlyDeleted == null)
+    val topPadding = safeTop + headerHeight + if (showSummary) GallerySummaryHeight else 0.dp
     val headerBottom = with(density) { topPadding.roundToPx() }
-    val titleTop = with(density) { safeTop.roundToPx() + (GalleryHeaderHeight.roundToPx() - titleHeight) / 2 }
+    val titleTop = with(density) { safeTop.roundToPx() + (headerHeight.roundToPx() - titleHeight) / 2 }
     val maskHeight = (topPadding + 12.dp) / 2
     val chrome = rememberGalleryChrome(gridState, titleTop, photos.isNotEmpty(), dark, interactive)
     val overlap by remember(gridState, headerBottom, density) {
@@ -149,7 +162,7 @@ internal fun GridScreen(
                 with(density) { 84.dp.toPx() }).coerceIn(0f, 1f)
         }
     }
-    val capture = if (recentlyDeleted == null) {
+    val capture = if (!detail) {
         rememberGalleryCaptureSummary(photos, gridState, headerBottom, originalMedia, localSource).value
     } else null
     val defaultViewConfig = LocalViewConfiguration.current
@@ -167,7 +180,9 @@ internal fun GridScreen(
             gridState.requestScrollToItem(0)
         }
     }
-    Box(Modifier.fillMaxSize().background(surface).then(covered)) {
+    Box(Modifier.fillMaxSize().then(if (albumMotion == null) Modifier else Modifier.graphicsLayer {
+        alpha = albumMotion.gridAlpha()
+    }).background(surface).then(covered)) {
         if (photos.isEmpty()) {
             Column(Modifier.align(Alignment.Center).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 StudioIcon(StudioSymbol.Images, Modifier.size(44.dp), tint = StudioColors.Muted)
@@ -235,6 +250,8 @@ internal fun GridScreen(
                             photo, thumbnailEdge, !interactive || fastScrolling || gridState.isScrollInProgress,
                             photo.uri in usb, photo.uri in favoriteUris, selecting, chosen, orderNumber,
                             interactive && !deleting, tileBackground, headerBottom,
+                            modifier = Modifier.albumTileMotion(albumMotion, photo.uri, index),
+                            coverIndex = index.takeIf { detail && recentlyDeleted == null && it < GalleryColumnCount },
                             onClick = { if (selecting) onToggleSelection(photo.uri) else onOpen(photo.uri) },
                             onLongClick = if (selecting || recentlyDeleted != null) null else ({ onBeginSelection(photo.uri) }),
                         )
@@ -242,7 +259,7 @@ internal fun GridScreen(
                 }
             }
         }
-        if (interactive) GallerySystemBars(dark, chrome.bright)
+        if (interactive) GallerySystemBars(dark, chrome.bright, brightNavigation = dark || (!homeTabs && !deletionPrompt))
         // Keep the grid chrome in the scene while the viewer fades back to it.
         Box(Modifier.matchParentSize()) {
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -256,7 +273,7 @@ internal fun GridScreen(
                 val selectedCount = dragSelection.count(selectedUris)
                 val actionsEnabled = interactive && !deleting && !dragSelection.dragging
                 Row(
-                    Modifier.fillMaxWidth().height(GalleryHeaderHeight).padding(horizontal = 16.dp),
+                    Modifier.fillMaxWidth().height(headerHeight).padding(horizontal = if (detail) 19.dp else 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -272,6 +289,11 @@ internal fun GridScreen(
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = TextStyle(lineHeight = titleLine, shadow = shadow, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                     )
+                    if (detail && !selecting && recentlyDeleted == null && !loadingAlbum) {
+                        Text("${photos.size} 项", Modifier.graphicsLayer { alpha = chrome.alpha },
+                            color = if (chrome.bright) chrome.ink else AlbumMuted, fontSize = 14.sp,
+                            style = TextStyle(shadow = shadow))
+                    }
                     if (selecting) {
                         Box(
                             Modifier.height(44.dp).clickable(enabled = actionsEnabled, onClick = onSelectAll)
@@ -400,13 +422,14 @@ internal fun GridScreen(
 internal fun GallerySourceMenu(local: Boolean, directoryGranted: Boolean, onLocal: () -> Unit,
     onDirectory: () -> Unit, onChangeDir: () -> Unit, onRetryDirectory: () -> Unit, onForgetDirectory: () -> Unit,
     onMediaAccess: (() -> Unit)?, onPrivacy: () -> Unit,
-    mediaManagementGranted: Boolean, onManageMedia: (() -> Unit)?, dark: Boolean, icons: Color, enabled: Boolean) {
+    mediaManagementGranted: Boolean, onManageMedia: (() -> Unit)?, dark: Boolean, icons: Color, enabled: Boolean, showLabel: Boolean = false) {
     var open by remember { mutableStateOf(false) }
     val menu = if (dark) Color(0xFF25262A) else Color.White
     val current = if (dark) Color(0xFF37383E) else Color(0xFFEDEDF0)
     val ink = if (dark) Color(0xFFF3F3F6) else Color(0xFF191A1D)
     Box {
-        FloatingToolbarAction(StudioSymbol.FolderOpen,
+        if (showLabel) AlbumSourceButton(local, enabled) { open = true }
+        else FloatingToolbarAction(StudioSymbol.FolderOpen,
             if (local) "照片来源，当前自动" else "照片来源，当前授权目录", { open = true },
             enabled = enabled, tint = icons, iconSize = GalleryTopGlyphSize)
         DropdownMenu(
@@ -469,15 +492,23 @@ private fun GallerySourceChoice(label: String, symbol: StudioSymbol, ink: Color,
 private fun GridCell(
     photo: PhotoEntity, edge: Int, scrolling: Boolean, usb: Boolean, favorite: Boolean,
     selecting: Boolean, chosen: Boolean, selectionOrder: Int?, enabled: Boolean,
-    tileBackground: Color, headerBottom: Int, onClick: () -> Unit, onLongClick: (() -> Unit)?,
+    tileBackground: Color, headerBottom: Int, modifier: Modifier, coverIndex: Int?,
+    onClick: () -> Unit, onLongClick: (() -> Unit)?,
 ) {
     val context = LocalContext.current
     val revision = galleryPhotoRevision(photo.uri)
     val full = remember(photo, edge, revision) { photo.galleryThumbnail(edge, revision) }
     val quick = remember(full) { full.quickThumbnail() }
-    val request = remember(context, full, quick, scrolling) {
-        val model = if (scrolling) full.preferQuick(context.imageLoader.memoryCache) else full
-        model.request(context, placeholder = quick)
+    // The first four photos own the cover handoff. Neither finishing the transition nor
+    // starting a drag should replace their in-flight request with a 128 px thumbnail.
+    val placeholder = remember(context, full, coverIndex) {
+        coverIndex?.let { full.copy(edge = coverEdge(it), square = true) }
+            ?.takeIf { context.imageLoader.memoryCache?.get(it.memoryKey) != null } ?: quick
+    }
+    val allowQuick = scrolling && coverIndex == null
+    val request = remember(context, full, placeholder, allowQuick) {
+        val model = if (allowQuick) full.preferQuick(context.imageLoader.memoryCache) else full
+        model.request(context, placeholder)
     }
     var formatFromThumbnail by remember(photo) {
         mutableStateOf(PhotoFormatProbe.cached(photo.uri, photo.sizeBytes, photo.lastModified))
@@ -485,7 +516,7 @@ private fun GridCell(
     val fileType by produceState(PhotoFileType.UNKNOWN, photo) {
         if (!photo.isVideo && photo.hasRawName()) value = PhotoFormatProbe.read(context, photo.uri, photo.sizeBytes, photo.lastModified)
     }
-    Box(Modifier.aspectRatio(1f).background(tileBackground)
+    Box(modifier.aspectRatio(1f).background(tileBackground)
         .clickable(interactionSource = null, indication = null, enabled = enabled, onClick = onClick)
         .semantics {
             if (selecting) {
@@ -502,7 +533,7 @@ private fun GridCell(
             transform = { state ->
                 val bitmap = when (state) {
                     is AsyncImagePainter.State.Success -> (state.result.drawable as? BitmapDrawable)?.bitmap
-                    is AsyncImagePainter.State.Loading -> context.imageLoader.memoryCache?.get(quick.memoryKey)?.bitmap
+                    is AsyncImagePainter.State.Loading -> context.imageLoader.memoryCache?.get(placeholder.memoryKey)?.bitmap
                     else -> null
                 }
                 val crop = bitmap?.let(GalleryThumbnailBounds::get)
