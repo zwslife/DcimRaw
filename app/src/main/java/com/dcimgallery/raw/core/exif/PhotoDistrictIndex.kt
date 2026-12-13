@@ -19,17 +19,29 @@ internal object PhotoDistrictIndex {
         }
     }
 
-    @Volatile private var districts: List<District>? = null
+    private class Index(val districts: List<District>) {
+        val cityNames = districts.map { it.label.substringBefore('-') }.distinct()
+            .filter { it.endsWith("市") }.associateBy { it.removeSuffix("市") }
+    }
+
+    @Volatile private var index: Index? = null
+
+    private fun index(context: Context) = index ?: synchronized(this) {
+        index ?: Index(load(context)).also { index = it }
+    }
+
+    private fun covers(coordinates: PhotoCoordinates) =
+        coordinates.latitude in 17.0..54.0 && coordinates.longitude in 73.0..136.0
 
     fun label(context: Context, coordinates: PhotoCoordinates): String? {
-        if (coordinates.latitude !in 17.0..54.0 || coordinates.longitude !in 73.0..136.0) return null
+        if (!covers(coordinates)) return null
         val x = (coordinates.longitude * Scale).roundToInt()
         val y = (coordinates.latitude * Scale).roundToInt()
-        val index = districts ?: synchronized(this) {
-            districts ?: load(context).also { districts = it }
-        }
-        return index.firstOrNull { district -> district.polygons.any { it.contains(x, y) } }?.label
+        return index(context).districts.firstOrNull { district -> district.polygons.any { it.contains(x, y) } }?.label
     }
+
+    fun cityName(context: Context, coordinates: PhotoCoordinates, name: String): String =
+        if (covers(coordinates)) index(context).cityNames[name] ?: name else name
 
     private fun load(context: Context): List<District> = runCatching {
         context.assets.open("location/china-districts.bin").use { raw ->

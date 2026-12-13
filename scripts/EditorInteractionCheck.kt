@@ -1,5 +1,6 @@
 package com.dcimgallery.raw.ui
 
+import com.dcimgallery.raw.core.frame.PhotoFrameSelection
 import com.dcimgallery.raw.core.geometry.PhotoGeometry
 import com.dcimgallery.raw.core.tone.ColorGrade
 import com.dcimgallery.raw.core.tone.CurvePoint
@@ -13,9 +14,9 @@ import com.dcimgallery.raw.core.tone.ToneParams
 import kotlin.math.abs
 
 fun main() {
-    // 1. Five root tabs exact order
-    check(EditorRootTab.entries.map { it.label } == listOf("滤镜", "调色", "构图", "效果", "人像")) {
-        "Root tabs must be strictly 5: 滤镜/调色/构图/效果/人像"
+    // 1. Six root tabs exact order
+    check(EditorRootTab.entries.map { it.label } == listOf("滤镜", "调色", "构图", "效果", "人像", "相框")) {
+        "Root tabs must be strictly 6: 滤镜/调色/构图/效果/人像/相框"
     }
 
     // 2. Deduplicated 196-LUT effect-grouped catalog & legacy alias compatibility
@@ -122,5 +123,9 @@ fun main() {
     check(!hasRootTabEdits(EditorRootTab.FILTER, ToneParams(), emptyList(), PhotoGeometry(), FilterSelection("pixcake-ft00000046-v1", 0)))
     check(hasRootTabEdits(EditorRootTab.CROP, ToneParams(), emptyList(), PhotoGeometry(straighten = 3.5f), null))
 
-    println("PASS: 204-LUT catalog & collections, 5-tab root, 3->2 drill-down & rollback, zero-anim HSL/Curve switches, mask-range flow, ±1 tap stepping, zero-snap & edited dots")
+    check(!hasRootTabEdits(EditorRootTab.FRAME, ToneParams(), emptyList(), PhotoGeometry(), null))
+    check(hasRootTabEdits(EditorRootTab.FRAME, ToneParams(), emptyList(), PhotoGeometry(), null,
+        PhotoFrameSelection("exif-gallery-white")))
+
+    println("PASS: 196-LUT catalog & collections, 6-tab root, 3->2 drill-down & rollback, zero-anim HSL/Curve switches, mask-range flow, ±1 tap stepping, zero-snap & edited dots")
 }

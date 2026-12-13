@@ -548,7 +548,7 @@ internal fun CropCanvasLayer(
         rotationOffset = { nearestAngle(displayedAngle.value - targetAngle) },
         onCommit = { commit(latest.copy(crop = it)) },
         onPreviewCrop = { controller.previewCrop = it },
-        modifier = modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp),
+        modifier = modifier.fillMaxSize(),
     )
 }
 
@@ -606,7 +606,6 @@ internal fun CropFloatingRulerDeck(
         Row(
             Modifier.fillMaxWidth().padding(bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 "$outW × $outH",
@@ -614,6 +613,8 @@ internal fun CropFloatingRulerDeck(
                 fontSize = 10.5.sp,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier
+                    .weight(1f)
+                    .wrapContentWidth(Alignment.Start)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color.White.copy(alpha = 0.07f))
                     .padding(horizontal = 8.dp, vertical = 2.dp),
@@ -634,7 +635,7 @@ internal fun CropFloatingRulerDeck(
                     })
                 },
             )
-            Box(Modifier.widthIn(min = 44.dp), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                 if (nonZero) {
                     Text(
                         "归零",

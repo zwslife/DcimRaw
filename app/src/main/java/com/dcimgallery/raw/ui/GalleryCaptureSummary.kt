@@ -11,12 +11,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.State
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
-import com.dcimgallery.raw.core.coil.hasRawName
 import com.dcimgallery.raw.core.exif.ExifReader
-import com.dcimgallery.raw.core.exif.ExifInfo
 import com.dcimgallery.raw.core.exif.PhotoPlaceIndex
-import com.dcimgallery.raw.core.raw.PhotoFileType
-import com.dcimgallery.raw.core.raw.PhotoFormatProbe
+import com.dcimgallery.raw.core.exif.readPhotoExif
 import com.dcimgallery.raw.data.db.PhotoEntity
 import com.dcimgallery.raw.data.db.isVideo
 import java.time.Instant
@@ -85,16 +82,16 @@ private suspend fun readGalleryCapture(context: Context, photo: PhotoEntity, ori
         val day = photo.takenAt.takeIf { it > 0 }?.captureDay()
         return GalleryCapture(day, null)
     }
-    val exif = readGalleryExif(context, photo, originalMedia)
+    val exif = readPhotoExif(context, photo, originalMedia)
     val date = parseCaptureDay(exif?.dateTimeText) ?: photo.captureTimeMillis?.captureDay()
         ?: if (photo.source == "local") parseCaptureDay(ExifReader.readMediaCaptureDate(context, Uri.parse(photo.uri))) else null
-    val city = exif?.coordinates?.let { PhotoPlaceIndex.label(context, it, includeDistrict = false) }
+    val city = exif?.coordinates?.let { PhotoPlaceIndex.city(context, it) }
     return GalleryCapture(date, city)
 }
 
 internal suspend fun readGalleryCaptureDay(context: Context, photo: PhotoEntity): LocalDate? {
     photo.captureTimeMillis?.let { return it.captureDay() }
-    if (!photo.isVideo) parseCaptureDay(readGalleryExif(context, photo, false)?.dateTimeText)?.let { return it }
+    if (!photo.isVideo) parseCaptureDay(readPhotoExif(context, photo, false)?.dateTimeText)?.let { return it }
     return if (photo.source == "local") parseCaptureDay(ExifReader.readMediaCaptureDate(context, Uri.parse(photo.uri))) else null
 }
 
@@ -102,14 +99,6 @@ internal fun Long.captureDay(): LocalDate = Instant.ofEpochMilli(this).atZone(Zo
 
 private fun parseCaptureDay(text: String?): LocalDate? =
     text?.let { runCatching { LocalDate.parse(it.substringBefore(' '), CaptureDateFormat) }.getOrNull() }
-
-private suspend fun readGalleryExif(context: Context, photo: PhotoEntity, originalMedia: Boolean): ExifInfo? {
-    val uri = Uri.parse(photo.uri)
-    val local = photo.source == "local"
-    val type = if (photo.hasRawName()) PhotoFormatProbe.read(context, photo.uri, photo.sizeBytes, photo.lastModified)
-        else PhotoFormatProbe.cached(photo.uri, photo.sizeBytes, photo.lastModified)
-    return ExifReader.read(context, uri, type == PhotoFileType.CR3, originalMedia = local && originalMedia)
-}
 
 private fun summarize(captures: List<GalleryCapture>, today: LocalDate): GalleryCaptureSummary {
     val dates = captures.mapNotNull { it.date }

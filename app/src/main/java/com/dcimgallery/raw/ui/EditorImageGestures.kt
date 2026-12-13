@@ -15,6 +15,7 @@ internal fun Modifier.editorImageGestures(
     transformEnabled: () -> Boolean = { true },
     onTransformActive: (Boolean) -> Unit = {},
     onSingleTap: () -> Unit = {},
+    onPinchEnd: () -> Unit = {},
     onPinch: (scale: Float, startedZoomed: Boolean) -> Boolean = { _, _ -> false },
 ): Modifier =
     pointerInput(gestureState, maskMode) {
@@ -23,6 +24,7 @@ internal fun Modifier.editorImageGestures(
             val startedZoomed = gestureState.isZoomed
             gestureState.onTouchStart()
             var transformActive = false
+            var pinchHandled = false
             try {
                 val prevPositions = hashMapOf<PointerId, Offset>(down.id to down.position)
                 var trackedCount = 1
@@ -30,7 +32,6 @@ internal fun Modifier.editorImageGestures(
                 var movedWhileZoomed = false
                 var movedBeyondSlop = false
                 var pinching = false
-                var pinchHandled = false
                 var pinchScale = 1f
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -55,10 +56,6 @@ internal fun Modifier.editorImageGestures(
                         if (!pinching && !maskMode && !gestureState.isZoomed) {
                             return@awaitEachGesture
                         }
-                    }
-                    if (pinchHandled) {
-                        event.changes.forEach { it.consume() }
-                        continue
                     }
                     val positions = pressed.map { it.position }
                     val centroid = positions.centroid()
@@ -111,6 +108,7 @@ internal fun Modifier.editorImageGestures(
                     pressed.forEach { prevPositions[it.id] = it.position }
                 }
             } finally {
+                if (pinchHandled) onPinchEnd()
                 if (transformActive) onTransformActive(false)
                 gestureState.onTouchEnd()
             }
