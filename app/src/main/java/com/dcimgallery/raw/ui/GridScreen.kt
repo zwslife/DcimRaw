@@ -99,7 +99,7 @@ internal fun GridScreen(
     onSelectAll: () -> Unit, onCancelSelection: () -> Unit, onDeleteSelected: () -> Unit,
     onCollageSelected: () -> Unit = {},
     mediaManagementGranted: Boolean, onManageMedia: (() -> Unit)?,
-    albumTitle: String? = null, onBackToAlbums: (() -> Unit)? = null,
+    albumTitle: String? = null, albumSubtitle: String? = null, onBackToAlbums: (() -> Unit)? = null,
     loadingAlbum: Boolean = false,
     homeTabs: Boolean = true,
     albumMotion: AlbumTransition? = null,
@@ -278,17 +278,40 @@ internal fun GridScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (!selecting && onBackToAlbums != null) {
-                        GalleryCircleButton(StudioSymbol.ArrowLeft, "返回相册", onBackToAlbums, capsule, icons,
+                        GalleryCircleButton(StudioSymbol.ArrowLeft, "返回", onBackToAlbums, capsule, icons,
                             enabled = interactive && !deleting)
                     }
-                    Text(
-                        if (selecting) "已选择 $selectedCount 张" else albumTitle ?: "照片",
-                        Modifier.weight(1f).onSizeChanged { titleHeight = it.height }.graphicsLayer { alpha = chrome.alpha },
-                        color = chrome.ink, fontSize = titleFont, fontWeight = FontWeight.Bold,
-                        letterSpacing = if (selecting) 0.sp else (-.5).sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(lineHeight = titleLine, shadow = shadow, platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    )
+                    if (!selecting && detail && !albumSubtitle.isNullOrBlank()) {
+                        Column(Modifier.weight(1f).onSizeChanged { titleHeight = it.height }.graphicsLayer { alpha = chrome.alpha }) {
+                            Text(
+                                albumTitle.orEmpty(),
+                                color = chrome.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(lineHeight = 25.sp, shadow = shadow, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                StudioIcon(StudioSymbol.AlbumLocation, Modifier.size(12.dp), tint = Color(0xFFE5A900))
+                                Text(
+                                    albumSubtitle,
+                                    color = if (chrome.bright) chrome.ink else AlbumMuted,
+                                    fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(lineHeight = 16.sp, shadow = shadow, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            if (selecting) "已选择 $selectedCount 张" else albumTitle ?: "照片",
+                            Modifier.weight(1f).onSizeChanged { titleHeight = it.height }.graphicsLayer { alpha = chrome.alpha },
+                            color = chrome.ink, fontSize = titleFont, fontWeight = FontWeight.Bold,
+                            letterSpacing = if (selecting) 0.sp else (-.5).sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(lineHeight = titleLine, shadow = shadow, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        )
+                    }
                     if (detail && !selecting && recentlyDeleted == null && !loadingAlbum) {
                         Text("${photos.size} 项", Modifier.graphicsLayer { alpha = chrome.alpha },
                             color = if (chrome.bright) chrome.ink else AlbumMuted, fontSize = 14.sp,

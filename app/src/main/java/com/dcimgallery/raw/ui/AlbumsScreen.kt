@@ -1,6 +1,7 @@
 package com.dcimgallery.raw.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -71,40 +72,89 @@ internal val AlbumAccentInk = Color(0xFF211B0A)
 internal val AlbumAccent = Brush.verticalGradient(listOf(Color(0xFFFFE478), Color(0xFFFFCE39)))
 internal val GalleryHomeTabSpace = 92.dp
 
+internal enum class GalleryHomeDestination { Photos, Timeline, Albums }
+
 @Composable
 internal fun GalleryHomeTabs(
-    albums: Boolean, onSelect: (Boolean) -> Unit, onCreate: () -> Unit,
-    modifier: Modifier = Modifier, enabled: Boolean = true,
+    selected: GalleryHomeDestination,
+    onSelect: (GalleryHomeDestination) -> Unit,
+    onCreate: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
-    val position by animateFloatAsState(if (albums) 1f else 0f, tween(280), label = "照片和相册切换")
-    val background = if (albums) AlbumPaper else MaterialTheme.colorScheme.background
-    Row(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(background.copy(alpha = 0f), background)))
-        .navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 32.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.shadow(5.dp, CircleShape, ambientColor = Color(0x44262111), spotColor = Color(0x44262111)).background(AlbumSurface.copy(alpha = .95f))
-            .padding(5.dp).selectableGroup()) {
-            Box(Modifier.offset { IntOffset((84.dp * position).roundToPx(), 0) }
-                .size(84.dp, 50.dp).background(AlbumAccent, CircleShape))
-            Row {
-                HomeTab("照片", StudioSymbol.AlbumPicture, !albums, enabled) { onSelect(false) }
-                HomeTab("相册", StudioSymbol.AlbumBook, albums, enabled) { onSelect(true) }
+    val position by animateFloatAsState(selected.ordinal.toFloat(), tween(280), label = "主导航切换")
+    val background = if (selected == GalleryHomeDestination.Photos) MaterialTheme.colorScheme.background else AlbumPaper
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(background.copy(alpha = 0f), background)))
+            .navigationBarsPadding()
+            .padding(start = 18.dp, end = 18.dp, top = 28.dp, bottom = 8.dp),
+    ) {
+        val compact = maxWidth < 332.dp
+        val tabWidth = if (compact) 66.dp else 72.dp
+        val addSize = if (compact) 56.dp else 58.dp
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .shadow(5.dp, CircleShape, ambientColor = Color(0x44262111), spotColor = Color(0x44262111))
+                    .background(AlbumSurface.copy(alpha = .95f))
+                    .padding(4.dp)
+                    .selectableGroup(),
+            ) {
+                Box(
+                    Modifier
+                        .offset { IntOffset((tabWidth * position).roundToPx(), 0) }
+                        .size(tabWidth, 48.dp)
+                        .background(AlbumAccent, CircleShape),
+                )
+                Row {
+                    HomeTab("照片", StudioSymbol.AlbumPicture, selected == GalleryHomeDestination.Photos, enabled, tabWidth) {
+                        onSelect(GalleryHomeDestination.Photos)
+                    }
+                    HomeTab("时间轴", StudioSymbol.AlbumTimeline, selected == GalleryHomeDestination.Timeline, enabled, tabWidth) {
+                        onSelect(GalleryHomeDestination.Timeline)
+                    }
+                    HomeTab("相册", StudioSymbol.AlbumBook, selected == GalleryHomeDestination.Albums, enabled, tabWidth) {
+                        onSelect(GalleryHomeDestination.Albums)
+                    }
+                }
             }
-        }
-        Box(Modifier.size(60.dp).shadow(5.dp, CircleShape, ambientColor = Color(0x44262111), spotColor = Color(0x44262111)).background(AlbumAccent)
-            .studioPressable(enabled, onClick = onCreate), contentAlignment = Alignment.Center) {
-            StudioIcon(StudioSymbol.Plus, Modifier.size(27.dp), "新建相册", AlbumAccentInk)
+            Box(
+                Modifier
+                    .size(addSize)
+                    .shadow(5.dp, CircleShape, ambientColor = Color(0x44262111), spotColor = Color(0x44262111))
+                    .background(AlbumAccent)
+                    .studioPressable(enabled, onClick = onCreate),
+                contentAlignment = Alignment.Center,
+            ) {
+                StudioIcon(StudioSymbol.Plus, Modifier.size(26.dp), "新建相册", AlbumAccentInk)
+            }
         }
     }
 }
 
 @Composable
-private fun HomeTab(label: String, icon: StudioSymbol, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun HomeTab(
+    label: String,
+    icon: StudioSymbol,
+    selected: Boolean,
+    enabled: Boolean,
+    width: Dp,
+    onClick: () -> Unit,
+) {
     val ink = if (selected) AlbumAccentInk else AlbumInk
-    Column(Modifier.size(84.dp, 50.dp).studioPressable(enabled, selected, onClick),
+    Column(
+        Modifier.size(width, 48.dp).studioPressable(enabled, selected, onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-        StudioIcon(icon, Modifier.size(21.dp), tint = ink)
-        Text(label, color = ink, fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold)
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+    ) {
+        StudioIcon(icon, Modifier.size(20.dp), tint = ink)
+        Text(label, color = ink, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -207,19 +257,36 @@ internal fun AlbumsScreen(
         }
         if (query == null) {
             val pager = browser.pager
+            val pageTransition = remember { Animatable(1f) }
+            var pageTransitionDir by remember { mutableIntStateOf(0) }
+            fun selectAlbumCategory(target: Int) {
+                if (pager.currentPage == target) return
+                scope.launch {
+                    val distance = kotlin.math.abs(target - pager.currentPage)
+                    if (distance <= 1) {
+                        pager.animateScrollToPage(target)
+                    } else {
+                        pageTransitionDir = if (target > pager.currentPage) 1 else -1
+                        pageTransition.snapTo(0f)
+                        pager.scrollToPage(target)
+                        pageTransition.animateTo(1f, tween(180))
+                        pageTransitionDir = 0
+                    }
+                }
+            }
             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 19.dp).padding(bottom = 9.dp)) {
                 val compact = maxWidth < 338.dp
                 val chipPadding = if (compact) 9.dp else 15.dp
                 Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 9.dp)) {
                     AlbumChip("常用", pager.currentPage == 0, StudioSymbol.AlbumStack, chipPadding) {
-                        scope.launch { pager.animateScrollToPage(0) }
+                        selectAlbumCategory(0)
                     }
                     AlbumChip("目录", pager.currentPage == 1, StudioSymbol.FolderOpen, chipPadding) {
-                        scope.launch { pager.animateScrollToPage(1) }
+                        selectAlbumCategory(1)
                     }
                     AlbumChip("位置", pager.currentPage == 2, StudioSymbol.AlbumLocation, chipPadding) {
-                        scope.launch { pager.animateScrollToPage(2) }
+                        selectAlbumCategory(2)
                     }
                     Spacer(Modifier.weight(1f))
                     Row(Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp).studioPressable(onClick = onRecent),
@@ -231,7 +298,16 @@ internal fun AlbumsScreen(
                     }
                 }
             }
-            HorizontalPager(pager, Modifier.weight(1f)) { page ->
+            HorizontalPager(
+                pager,
+                Modifier.weight(1f).graphicsLayer {
+                    val progress = pageTransition.value
+                    if (progress < 1f) {
+                        alpha = 0.25f + 0.75f * progress
+                        translationX = pageTransitionDir * 28.dp.toPx() * (1f - progress)
+                    }
+                },
+            ) { page ->
                 when (page) {
                     0 -> AlbumGrid(albums.common, browser.common, motion, onOpen)
                     1 -> AlbumGrid(albums.folders, browser.folders, motion, onOpen, "暂无目录相册")
@@ -279,6 +355,7 @@ private fun AlbumGrid(cards: List<AlbumCard>, state: LazyGridState, motion: Albu
                 is AlbumFilter.Folder -> "folder:${filter.path}"
                 is AlbumFilter.Saved -> "saved:${filter.id}"
                 is AlbumFilter.City -> "city:${filter.title}"
+                is AlbumFilter.TimelineDay -> "timeline:${filter.date}:${filter.cityFilter.orEmpty()}"
             }
         }) { card ->
             Column(Modifier.fillMaxWidth().studioPressable { onOpen(card) },

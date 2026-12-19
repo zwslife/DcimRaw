@@ -35,6 +35,7 @@ class PhotoRepository(private val app: GalleryApp) {
     fun savedAlbums(source: String) = app.db.albumDao().observe(source)
     internal fun observePhotoChanges() = app.db.invalidationTrackerFlow("photos")
     internal fun cityCovers(source: PhotoCitySource) = app.db.photoCityDao().observeCovers(source.source, source.uriPrefix)
+    internal fun photoCities(source: PhotoCitySource) = app.db.photoCityDao().observeCities(source.source, source.uriPrefix)
     internal fun cityPhotos(source: PhotoCitySource, city: String) =
         app.db.photoCityDao().observeCity(source.source, source.uriPrefix, city)
     internal suspend fun indexCities(source: PhotoCitySource, onReading: () -> Unit) = cityIndex.scan(source, onReading)

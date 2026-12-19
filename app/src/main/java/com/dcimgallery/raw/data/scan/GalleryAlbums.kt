@@ -4,6 +4,7 @@ import com.dcimgallery.raw.data.db.PhotoEntity
 import com.dcimgallery.raw.data.db.PhotoCityCover
 import com.dcimgallery.raw.data.db.isVideo
 import com.dcimgallery.raw.data.db.AlbumRow
+import java.time.LocalDate
 import java.util.Locale
 
 internal enum class AlbumKind(val title: String) {
@@ -22,6 +23,13 @@ internal sealed interface AlbumFilter {
     data class Folder(val path: String, override val title: String) : AlbumFilter
 
     data class City(override val title: String) : AlbumFilter
+
+    data class TimelineDay(
+        val date: LocalDate,
+        val cityFilter: String?,
+        override val title: String,
+        val subtitle: String? = null,
+    ) : AlbumFilter
 }
 
 internal data class AlbumCard(val filter: AlbumFilter, val covers: List<PhotoEntity>, val count: Int)
@@ -53,6 +61,7 @@ private fun AlbumFilter.includes(photo: PhotoEntity, favorites: Set<String>): Bo
     is AlbumFilter.Saved -> photo.uri in uris
     is AlbumFilter.Folder -> (photo.folderPath ?: photo.folder) == path
     is AlbumFilter.City -> error("City albums are queried from the photo index")
+    is AlbumFilter.TimelineDay -> error("Timeline days are filtered with photo city metadata")
 }
 
 internal fun AlbumFilter.contents(photos: List<PhotoEntity>, favorites: Set<String>): List<PhotoEntity> {

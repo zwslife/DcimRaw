@@ -27,6 +27,8 @@ data class PhotoCityEntity(
 
 data class PhotoCityCover(@Embedded val photo: PhotoEntity, val city: String, val photoCount: Int)
 
+data class PhotoCityMapping(val uri: String, val city: String)
+
 @Dao
 interface PhotoCityDao {
     @Query("""
@@ -74,4 +76,12 @@ interface PhotoCityDao {
         ORDER BY counts.photoCount DESC, counts.city, cover.takenAt DESC, cover.displayName DESC, cover.uri DESC
     """)
     fun observeCovers(source: String, uriPrefix: String): Flow<List<PhotoCityCover>>
+
+    @Query("""
+        SELECT c.uri, c.city
+        FROM photo_cities c JOIN photos p USING (uri, sizeBytes, lastModified)
+        WHERE p.source = :source AND p.videoMimeType IS NULL AND c.city IS NOT NULL
+          AND substr(p.uri, 1, length(:uriPrefix)) = :uriPrefix
+    """)
+    fun observeCities(source: String, uriPrefix: String): Flow<List<PhotoCityMapping>>
 }

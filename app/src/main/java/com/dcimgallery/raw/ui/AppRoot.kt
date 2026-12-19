@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -80,6 +81,7 @@ import com.dcimgallery.raw.data.db.PhotoEntity
 import com.dcimgallery.raw.data.db.isVideo
 import com.dcimgallery.raw.data.scan.TrashedPhoto
 import com.dcimgallery.raw.data.scan.AlbumFilter
+import com.dcimgallery.raw.data.scan.formatTimelineDetailTitle
 import com.dcimgallery.raw.ui.theme.LocalDarkAppearance
 import java.time.Instant
 import java.time.ZoneId
@@ -289,13 +291,16 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
 
     // 网格滚动状态提升到此处保活：进出大图页不丢失浏览位置
     val rootGridState = rememberLazyGridState()
+    val timelineListState = rememberLazyListState()
     val albumBrowser = rememberAlbumBrowser()
     LaunchedEffect(album) {
         if (albumBrowser.motion?.filter != album) albumBrowser.motion = null
     }
     val albumGridState by rememberUpdatedState(key(openAlbum) { rememberLazyGridState() })
     val recentGridState = rememberLazyGridState()
-    var showsAlbums by rememberSaveable { mutableStateOf(false) }
+    var homeTab by rememberSaveable { mutableStateOf(GalleryHomeDestination.Photos) }
+    var directTimelinePreview by rememberSaveable { mutableStateOf(false) }
+    var showTimelineYearSheet by remember { mutableStateOf(false) }
     var showsRecentlyDeleted by rememberSaveable { mutableStateOf(false) }
     var recentPreviewUri by rememberSaveable { mutableStateOf<String?>(null) }
     val recentlyDeleted by viewModel.recentlyDeleted.collectAsState()
@@ -305,15 +310,21 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         derivedStateOf { if (showsRecentlyDeleted) recentPhotos.indexOfFirst { it.uri == recentPreviewUri } else selected }
     }
     val viewing by remember { derivedStateOf { previewIndex >= 0 && previewPhotos.isNotEmpty() } }
-    fun returnToAlbumList() {
+    fun returnFromDetail() {
         if (deleting) return
-        showsAlbums = true
+        directTimelinePreview = false
         recentPreviewUri = null
         showsRecentlyDeleted = false
         viewModel.setRecentlyDeletedVisible(false)
         // A remembered toolbar callback may outlive the previous album selection.
         val current = viewModel.galleryContent.value
         val target = current.album
+        if (target is AlbumFilter.TimelineDay) {
+            homeTab = GalleryHomeDestination.Timeline
+            viewModel.selectAlbum(null)
+            return
+        }
+        homeTab = GalleryHomeDestination.Albums
         if (target != null && current.photos.isNotEmpty()) {
             val active = albumBrowser.motion
             if (active != null && active.filter == target) active.closing = true
@@ -324,10 +335,10 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         viewModel.setRecentlyDeletedVisible(showsRecentlyDeleted)
         onDispose { viewModel.setRecentlyDeletedVisible(false) }
     }
-    BackHandler((showsAlbums || album != null || showsRecentlyDeleted) && !viewing && !selecting) {
+    BackHandler((homeTab != GalleryHomeDestination.Photos || album != null || showsRecentlyDeleted) && !viewing && !selecting) {
         if (!deleting) {
-            if (showsRecentlyDeleted || album != null) returnToAlbumList()
-            else showsAlbums = false
+            if (showsRecentlyDeleted || album != null) returnFromDetail()
+            else homeTab = GalleryHomeDestination.Photos
         }
     }
     val viewerState = rememberSaveableStateHolder()
@@ -351,6 +362,10 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         if (selected < 0) {
             openingPhoto = null
             viewerState.removeState("preview")
+            if (directTimelinePreview) {
+                directTimelinePreview = false
+                viewModel.selectAlbum(null)
+            }
         }
     }
 
@@ -392,9 +407,9 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val draft = viewModel.albumDraft
     val created = viewModel.createdAlbum
     var creationMessage by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(creationMessage, album, showsRecentlyDeleted, showsAlbums, draft) {
+    LaunchedEffect(creationMessage, album, showsRecentlyDeleted, homeTab, draft) {
         if (creationMessage != null) {
-            if (album == null && !showsRecentlyDeleted && showsAlbums && draft == null) kotlinx.coroutines.delay(2400)
+            if (album == null && !showsRecentlyDeleted && homeTab == GalleryHomeDestination.Albums && draft == null) kotlinx.coroutines.delay(2400)
             creationMessage = null
         }
     }
@@ -403,7 +418,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
             albumBrowser.query = null
             albumBrowser.pager.requestScrollToPage(0)
             albumBrowser.common.requestScrollToItem(0)
-            showsAlbums = true
+            homeTab = GalleryHomeDestination.Albums
         }
     }
     val hasAnySource = treeUri != null || hasMediaPermission
@@ -454,6 +469,9 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 val thumbnailEdge = with(density) {
                     GalleryThumbnail.bucket(((maxWidth - 6.dp) / GalleryColumnCount).roundToPx())
                 }
+                val timelineThumbnailEdge = with(density) {
+                    GalleryThumbnail.bucket(((maxWidth - 68.dp) / 2f).roundToPx())
+                }
                 // Keep the gallery glass backdrop alive while viewing/returning so tab bar & top toolbar
                 // keep instant frosted glass on the first frame of returning to the grid.
                 val backdrop = rememberGalleryGlassBackdrop(!hasEditor && collagePhotos == null)
@@ -463,13 +481,21 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                 GalleryGlassBox(Modifier.fillMaxSize().drawWithContent {
                     if (!coveredByTickets) drawContent()
                 }, backdrop) {
-                    AnimatedContent(showsAlbums, Modifier.fillMaxSize(), transitionSpec = {
-                        val direction = if (targetState) 1 else -1
+                    AnimatedContent(homeTab, Modifier.fillMaxSize(), transitionSpec = {
+                        val direction = targetState.ordinal.compareTo(initialState.ordinal).let { if (it == 0) 1 else it }
                         (slideInHorizontally(tween(280)) { direction * it / 4 } + fadeIn(tween(240)))
                             .togetherWith(slideOutHorizontally(tween(260)) { -direction * it / 4 } + fadeOut(tween(180)))
-                    }, label = "照片与相册页面") { albumPage ->
-                        val listPage = albumPage && !showsRecentlyDeleted && !viewing
-                        if (listPage && (album == null || motion != null)) {
+                    }, label = "主页面切换") { pageTab ->
+                        val showingTimelineDetail = pageTab == GalleryHomeDestination.Timeline &&
+                            album is AlbumFilter.TimelineDay && !directTimelinePreview && !showsRecentlyDeleted
+                        val showingAlbumList = pageTab == GalleryHomeDestination.Albums && !showsRecentlyDeleted && !viewing
+                        val showingTimelineList = pageTab == GalleryHomeDestination.Timeline &&
+                            !showingTimelineDetail && !showsRecentlyDeleted
+                        val showingGrid = pageTab == GalleryHomeDestination.Photos ||
+                            showingTimelineDetail ||
+                            (pageTab == GalleryHomeDestination.Albums && (!showingAlbumList || album != null)) ||
+                            showsRecentlyDeleted
+                        if (showingAlbumList && (album == null || motion != null)) {
                             val albums by viewModel.albums.collectAsState()
                             val dark = LocalDarkAppearance.current
                             val openPrivacy = LocalOpenPrivacyPolicy.current
@@ -484,7 +510,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                             AlbumsScreen(albums, albumBrowser,
                                 { card ->
                                     if (!deleting && albumBrowser.motion == null) {
-                                        showsAlbums = true
+                                        homeTab = GalleryHomeDestination.Albums
+                                        directTimelinePreview = false
                                         viewModel.selectAlbum(card.filter)
                                         if (card.covers.isNotEmpty() && viewModel.galleryContent.value.album == card.filter) {
                                             albumBrowser.motion = AlbumTransition(card.filter)
@@ -504,9 +531,60 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                                     manageDeletion, dark, galleryControlInk(dark), enabled = !deleting, showLabel = true)
                             }
                         }
-                        if (!listPage || album != null) key(content.selection.takeIf { album != null }, showsRecentlyDeleted) {
+                        if (showingTimelineList) {
+                            val timelineState by viewModel.timeline.collectAsState()
+                            val dark = LocalDarkAppearance.current
+                            val openPrivacy = LocalOpenPrivacyPolicy.current
+                            TimelineScreen(
+                                state = timelineState,
+                                listState = timelineListState,
+                                interactive = !viewing && pageTab == homeTab && draft == null && !deleting && !showTimelineYearSheet,
+                                thumbnailEdge = timelineThumbnailEdge,
+                                scanning = scanning,
+                                localSource = localSource,
+                                directoryError = directoryError,
+                                favoriteUris = favoriteUris,
+                                locationPermissionMissing = localSource && !mediaLocationGranted,
+                                onRequestLocation = { mediaLocationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) },
+                                onOpenYearSheet = { showTimelineYearSheet = true },
+                                onSelectCity = viewModel::setTimelineCity,
+                                onResetFilters = viewModel::resetTimelineFilters,
+                                onRetryDirectory = viewModel::rescan,
+                                onChangeDir = pickDirectory,
+                                onOpenDay = { day ->
+                                    if (!deleting) {
+                                        directTimelinePreview = false
+                                        val filter = AlbumFilter.TimelineDay(
+                                            date = day.date,
+                                            cityFilter = timelineState.filter.city,
+                                            title = formatTimelineDetailTitle(day.date),
+                                            subtitle = day.locationSummary.ifBlank { null },
+                                        )
+                                        viewModel.selectAlbum(filter)
+                                    }
+                                },
+                                onOpenPhoto = { day, photo ->
+                                    if (!deleting) {
+                                        val filter = AlbumFilter.TimelineDay(
+                                            date = day.date,
+                                            cityFilter = timelineState.filter.city,
+                                            title = formatTimelineDetailTitle(day.date),
+                                            subtitle = day.locationSummary.ifBlank { null },
+                                        )
+                                        directTimelinePreview = true
+                                        viewModel.openTimelinePhoto(filter, day.photos, photo.uri)
+                                    }
+                                },
+                            ) {
+                                GallerySourceMenu(localSource, treeUri != null, chooseLocal, chooseDirectory,
+                                    pickDirectory, viewModel::rescan, viewModel::forgetDirectory,
+                                    manageMediaAccess, openPrivacy, mediaManagementGranted,
+                                    manageDeletion, dark, galleryControlInk(dark), enabled = !deleting, showLabel = true)
+                            }
+                        }
+                        if (showingGrid) key(content.selection.takeIf { album != null }, showsRecentlyDeleted) {
                             GridScreen(
-                                photos = previewPhotos, interactive = !viewing && albumPage == showsAlbums && draft == null,
+                                photos = previewPhotos, interactive = !viewing && pageTab == homeTab && draft == null,
                                 thumbnailEdge = thumbnailEdge,
                                 gridState = gridState,
                                 scanning = scanning,
@@ -551,8 +629,9 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                                 onManageMedia = manageDeletion,
                                 albumMotion = motion,
                                 albumTitle = if (showsRecentlyDeleted) "最近删除" else album?.title,
+                                albumSubtitle = if (showsRecentlyDeleted) null else (album as? AlbumFilter.TimelineDay)?.subtitle,
                                 loadingAlbum = content.loadingAlbum && !showsRecentlyDeleted,
-                                onBackToAlbums = if (album != null || showsRecentlyDeleted) ({ returnToAlbumList() }) else null,
+                                onBackToAlbums = if (album != null || showsRecentlyDeleted) ({ returnFromDetail() }) else null,
                                 homeTabs = album == null && !showsRecentlyDeleted,
                                 recentlyDeleted = recentlyDeleted.takeIf { showsRecentlyDeleted },
                                 onRetryRecentlyDeleted = viewModel::refreshRecentlyDeleted,
@@ -562,10 +641,11 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                         }
                     }
                     // Keep bottom home tabs resident behind the photo viewer so returning to the grid never flashes.
-                    if (!selecting && (album == null || motion != null) && !showsRecentlyDeleted && !hasEditor && !(showsAlbums && albumBrowser.query != null)) {
+                    val hideTabsForDetail = (album != null && !directTimelinePreview && motion == null) || showsRecentlyDeleted
+                    if (!selecting && !hideTabsForDetail && !hasEditor && !(homeTab == GalleryHomeDestination.Albums && albumBrowser.query != null)) {
                         GalleryHomeTabs(
-                            albums = showsAlbums,
-                            onSelect = { showsAlbums = it },
+                            selected = homeTab,
+                            onSelect = { homeTab = it },
                             enabled = !viewing && draft == null && !deleting,
                             onCreate = viewModel::beginAlbum,
                             modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = motion?.listAlpha() ?: 1f },
@@ -580,12 +660,23 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                         }
                     }
                 }
-                if (showsAlbums && album == null && !showsRecentlyDeleted && draft == null && albumBrowser.query == null) {
+                if (homeTab == GalleryHomeDestination.Albums && album == null && !showsRecentlyDeleted && draft == null && albumBrowser.query == null) {
                     creationMessage?.let { AlbumCreatedMessage(it, Modifier.align(Alignment.BottomCenter)) }
                 }
                 if (draft != null) {
                     val albums by viewModel.albums.collectAsState()
                     CreateAlbumScreen(draft, photos, favoriteUris, albums, viewModel::cancelAlbum, viewModel::saveAlbum)
+                }
+                if (showTimelineYearSheet && homeTab == GalleryHomeDestination.Timeline && !viewing && draft == null) {
+                    val timelineState by viewModel.timeline.collectAsState()
+                    TimelineYearSheet(
+                        state = timelineState,
+                        onDismiss = { showTimelineYearSheet = false },
+                        onPickYear = { year ->
+                            viewModel.setTimelineYear(year)
+                            timelineListState.requestScrollToItem(0)
+                        },
+                    )
                 }
                 if (viewing) viewerState.SaveableStateProvider(if (showsRecentlyDeleted) "recent-preview" else "preview") {
                     PhotoPagerScreen(
@@ -679,7 +770,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                         openingPhoto = openingPhoto,
                         onOpened = { openingPhoto = null },
                         galleryBounds = { uri ->
-                            galleryPositioning.withLock {
+                            if (directTimelinePreview) null
+                            else galleryPositioning.withLock {
                                 val index = previewPhotos.indexOfFirst { it.uri == uri }
                                 if (index >= 0) gridState.returnPhotoBounds(uri, index, galleryHeaderBottom) else null
                             }
