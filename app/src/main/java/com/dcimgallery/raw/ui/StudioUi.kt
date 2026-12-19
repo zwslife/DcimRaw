@@ -131,6 +131,7 @@ enum class StudioSymbol(val resource: Int, val toolbarResource: Int = resource) 
     AlbumStack(R.drawable.album_stack),
     AlbumBook(R.drawable.album_book),
     AlbumPicture(R.drawable.album_picture),
+    AlbumTimeline(R.drawable.album_timeline),
     AlbumSearch(R.drawable.album_search),
     AlbumLocation(R.drawable.album_location),
     ArrowLeft(R.drawable.studio_arrow_left, R.drawable.studio_arrow_left_bold),

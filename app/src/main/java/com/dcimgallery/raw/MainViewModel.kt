@@ -53,8 +53,12 @@ import com.dcimgallery.raw.core.media.nextPreviewAfterDeletion
 import com.dcimgallery.raw.data.db.isVideo
 import com.dcimgallery.raw.data.scan.AlbumFilter
 import com.dcimgallery.raw.data.scan.GalleryAlbums
+import com.dcimgallery.raw.data.scan.GalleryTimelineState
 import com.dcimgallery.raw.data.scan.PhotoCitySource
+import com.dcimgallery.raw.data.scan.TimelineFilter
 import com.dcimgallery.raw.data.scan.TrashedPhoto
+import com.dcimgallery.raw.data.scan.buildGalleryTimeline
+import com.dcimgallery.raw.data.scan.filterTimelineDayPhotos
 import com.dcimgallery.raw.data.scan.galleryAlbums
 import com.dcimgallery.raw.data.scan.cityAlbumCards
 import com.dcimgallery.raw.data.scan.contents
@@ -129,6 +133,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_gallerySource.value == source || _deleting.value) return
         closePager()
         cancelSelection()
+        _timelineFilter.value = TimelineFilter()
         _galleryContent.value = GalleryContent()
         _gallerySource.value = source
         rescan()
@@ -189,9 +194,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val cityCovers = activeCitySource.flatMapLatest { source ->
         if (source == null) flowOf(emptyList()) else repository.cityCovers(source)
     }
+    private val photoCityMap = activeCitySource.flatMapLatest { source ->
+        if (source == null) flowOf(emptyMap())
+        else repository.photoCities(source).map { rows -> rows.associate { it.uri to it.city } }
+    }.flowOn(Dispatchers.Default)
     private val loadingCities = combine(activeCitySource, indexingCitySource) { source, indexing ->
         source != null && source == indexing
     }
+    private val _timelineFilter = MutableStateFlow(TimelineFilter())
+    internal val timeline = combine(sourcePhotos, photoCityMap, _timelineFilter, loadingCities) { photos, cities, filter, loading ->
+        buildGalleryTimeline(photos, cities, filter, loadingCities = loading)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, GalleryTimelineState())
 
     // Publishing built-in cards before Room returns would anchor the grid to “全部”
     // and scroll past the user's albums on first open.
@@ -273,6 +286,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _galleryContent.value = GalleryContent(GallerySelection(filter), loadingAlbum = filter != null)
     }
 
+    internal fun setTimelineYear(year: Int?) {
+        val base = timeline.value.filter
+        _timelineFilter.value = base.copy(year = year)
+    }
+
+    internal fun setTimelineCity(city: String?) {
+        val base = timeline.value.filter
+        val next = if (city != null && base.city == city) null else city
+        _timelineFilter.value = base.copy(city = next)
+    }
+
+    internal fun resetTimelineFilters() {
+        _timelineFilter.value = TimelineFilter()
+    }
+
+    internal fun openTimelinePhoto(filter: AlbumFilter.TimelineDay, photos: List<PhotoEntity>, uri: String) {
+        if (_deleting.value || photos.none { it.uri == uri }) return
+        cancelSelection()
+        _galleryContent.value = GalleryContent(GallerySelection(filter), photos = photos, loadingAlbum = false)
+        openPhoto(uri)
+    }
+
     internal fun updateFavorite(uri: String, addOnly: Boolean = false) {
         if (_deleting.value) return
         viewModelScope.launch {
@@ -290,12 +325,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val selection = galleryContent.map { it.selection }.distinctUntilChanged()
         selection.flatMapLatest { request ->
             val filter = request.album
-            val photos = if (filter is AlbumFilter.City) {
-                activeCitySource.flatMapLatest { source ->
+            val photos = when (filter) {
+                is AlbumFilter.City -> activeCitySource.flatMapLatest { source ->
                     if (source == null) flowOf(emptyList()) else repository.cityPhotos(source, filter.title)
                 }
-            } else combine(sourcePhotos, favoriteUris) { list, favorites ->
-                filter?.contents(list, favorites) ?: list
+                is AlbumFilter.TimelineDay -> combine(sourcePhotos, photoCityMap) { list, cities ->
+                    filterTimelineDayPhotos(list, cities, filter.date, filter.cityFilter)
+                }
+                else -> combine(sourcePhotos, favoriteUris) { list, favorites ->
+                    filter?.contents(list, favorites) ?: list
+                }
             }
             photos.map { GalleryContent(request, it) }
         }.flowOn(Dispatchers.Default).conflate().collect { content ->
